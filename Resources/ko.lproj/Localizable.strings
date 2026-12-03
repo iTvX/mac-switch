@@ -341,3 +341,4 @@
 "Choose charge limit" = "충전 한도 선택";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "충전 한도 옵션 패널에서 macOS가 충전을 멈출 수준을 선택합니다.";
 "Charge Limit options" = "충전 한도 옵션";
+"Allow Mac Switch in Login Items" = "로그인 항목에서 Mac Switch를 허용하세요";

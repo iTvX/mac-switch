@@ -221,6 +221,8 @@ enum SystemSettingsLinks {
 struct SwitchOperationResult: Sendable {
     var snapshot: SwitchSnapshot
     var error: String?
+    /// The request was not attempted because the privileged helper has not been allowed yet.
+    var needsAuthorization = false
 }
 
 enum AccessibilityPermission {
@@ -292,6 +294,9 @@ protocol SystemSwitchControlling: AnyObject, Sendable {
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult
     /// Whether the privileged helper that changes the charge limit has been allowed.
     var canChangeChargeLimit: Bool { get }
+    /// Registers the helper and opens the Login Items settings where the user allows it.
+    /// Returns a message only when registration itself failed.
+    func beginChargeLimitAuthorization() -> String?
 }
 
 extension SystemSwitchControlling {
@@ -299,6 +304,7 @@ extension SystemSwitchControlling {
         set(.chargeLimit, enabled: level != nil, keepAwakeDuration: .indefinitely)
     }
     var canChangeChargeLimit: Bool { true }
+    func beginChargeLimitAuthorization() -> String? { nil }
 
     func captureDeviceRestorePoint(for kind: SwitchKind) -> DeviceModeRestorePoint? { nil }
     func setDevice(_ point: DeviceModeRestorePoint, kind: SwitchKind, enabled: Bool, duration: KeepAwakeDuration) -> SwitchOperationResult {
@@ -544,10 +550,22 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
 
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
         let error = chargeLimit.setLimit(level)
-        return SwitchOperationResult(snapshot: chargeLimit.snapshot(), error: error)
+        return SwitchOperationResult(
+            snapshot: chargeLimit.snapshot(),
+            error: error,
+            needsAuthorization: error == SleepHelperClient.chargeLimitApprovalMessage
+        )
     }
 
     var canChangeChargeLimit: Bool { SleepHelperClient.shared.isReady }
+
+    func beginChargeLimitAuthorization() -> String? {
+        let error = SleepHelperClient.shared.authorize(for: .chargeLimit)
+        guard error == SleepHelperClient.chargeLimitApprovalMessage else { return error }
+        // Registered and waiting for the user: take them straight to the switch to turn on.
+        DispatchQueue.main.async { SMAppService.openSystemSettingsLoginItems() }
+        return nil
+    }
 
     func setKeepAwake(enabled: Bool, duration: TimeInterval?, defaultDuration: KeepAwakeDuration) -> SwitchOperationResult {
         let error = keepAwake.setEnabled(enabled, duration: duration)

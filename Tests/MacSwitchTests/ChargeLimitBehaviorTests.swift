@@ -364,6 +364,38 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(unauthorized.requests.isEmpty)
     }
 
+    @MainActor
+    func testTheFirstUseStartsAuthorizationAndAppliesTheLevelOnceAllowed() async throws {
+        let controller = ChargeStoreController()
+        controller.canChange = false
+        let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+
+        store.setChargeLimitLevel(60)
+        try await waitUntil { store.chargeLimitAuthorizationPending && controller.authorizationRequests == 1 }
+        XCTAssertNil(store.lastError, "Needing the one-time approval is a step, not an error")
+        XCTAssertEqual(store.snapshots[.chargeLimit]?.warning, SwitchStore.chargeLimitAuthorizationPrompt)
+        XCTAssertTrue(controller.requests.isEmpty)
+
+        // The user allows the helper in System Settings; nothing else is clicked in Mac Switch.
+        controller.canChange = true
+        try await waitUntil(timeout: 8) { controller.requests == [60] && !store.isActionBusy(.chargeLimit) }
+        XCTAssertFalse(store.chargeLimitAuthorizationPending)
+        XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
+        XCTAssertEqual(store.snapshots[.chargeLimit]?.isOn, true)
+    }
+
+    @MainActor
+    func testAFailedRegistrationIsReportedAndStopsWaiting() async throws {
+        let controller = ChargeStoreController()
+        controller.canChange = false
+        controller.authorizationError = HelperFeature.chargeLimit.unsignedMessage
+        let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        store.setChargeLimitLevel(60)
+        try await waitUntil { store.lastError == HelperFeature.chargeLimit.unsignedMessage }
+        XCTAssertFalse(store.chargeLimitAuthorizationPending)
+        XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
+    }
+
     // MARK: Helper transport
 
     func testChargeLimitRequestsTravelOverXPCWithoutDisturbingTheSleepLease() throws {
@@ -435,7 +467,7 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
             "macOS occasionally charges to full to calibrate the battery, whatever the limit.",
             "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.",
             "System Settings may show 0% while the limit is below 80%.",
-            "Choose charge limit", "Charge Limit options",
+            "Choose charge limit", "Charge Limit options", "Allow Mac Switch in Login Items",
             "Use the Charge Limit options panel to choose the level macOS stops charging at."
         ]
         for failure in [ChargeLimitFailure.unsupported, .invalidLimit, .unreadable, .notSaved, .notEnabled, .notDisabled, .notReleased] {
@@ -578,8 +610,22 @@ private final class ChargeStoreController: SystemSwitchControlling, @unchecked S
     private var recorded: [Int?] = []
     private var system = ChargeAgentState(limit: 80, enabled: false)
 
-    var canChange = true
+    private var allowed = true
+    private var authorizations = 0
+    private var registrationError: String?
+    var canChange: Bool {
+        get { lock.withLock { allowed } }
+        set { lock.withLock { allowed = newValue } }
+    }
+    var authorizationError: String? {
+        get { lock.withLock { registrationError } }
+        set { lock.withLock { registrationError = newValue } }
+    }
+    var authorizationRequests: Int { lock.withLock { authorizations } }
     var canChangeChargeLimit: Bool { canChange }
+    func beginChargeLimitAuthorization() -> String? {
+        lock.withLock { authorizations += 1; return registrationError }
+    }
     var requests: [Int?] { lock.withLock { recorded } }
     func setSystem(limit: Int, enabled: Bool) { lock.withLock { system = ChargeAgentState(limit: limit, enabled: enabled) } }
 
@@ -593,6 +639,13 @@ private final class ChargeStoreController: SystemSwitchControlling, @unchecked S
         SwitchOperationResult(snapshot: snapshot(for: kind, keepAwakeDuration: keepAwakeDuration), error: nil)
     }
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
+        guard canChange else {
+            return SwitchOperationResult(
+                snapshot: snapshot(for: .chargeLimit, keepAwakeDuration: .indefinitely),
+                error: SleepHelperClient.chargeLimitApprovalMessage,
+                needsAuthorization: true
+            )
+        }
         lock.withLock {
             recorded.append(level)
             system = ChargeAgentState(limit: level ?? system.limit, enabled: level != nil)

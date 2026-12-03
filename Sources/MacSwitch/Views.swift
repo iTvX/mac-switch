@@ -6973,6 +6973,9 @@ private struct ChargeLimitPreferencesPanel: View {
         .onChange(of: store.chargeLimitLevel) { _, level in
             sliderLevel = Double(level)
         }
+        .onChange(of: store.chargeLimitAuthorizationPending) { _, _ in
+            refreshHelperStatus()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshHelperStatus()
         }
