@@ -2,7 +2,7 @@ import Foundation
 import Security
 import ServiceManagement
 import XCTest
-import SleepHelperCore
+@testable import SleepHelperCore
 @testable import MacSwitch
 
 final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
@@ -303,6 +303,176 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(subtitle(percent: 70, charging: false, external: false, registered: []), "Limited to 60%")
         XCTAssertEqual(subtitle(percent: 70, charging: true, toFull: true), ChargeLimitStatus.chargingToFull)
         XCTAssertEqual(subtitle(percent: 75, charging: true), ChargeLimitStatus.chargingToFull)
+        // Charging past a limit powerd does not enforce is not calibration: the limit was just
+        // lowered and not taken yet, or it is not in force at all.
+        XCTAssertEqual(subtitle(percent: 85, charging: true, registered: [90]), "Waiting for macOS to apply 60%")
+        XCTAssertEqual(subtitle(percent: 85, charging: true, registered: []), "Waiting for macOS to apply 60%")
+        XCTAssertEqual(subtitle(percent: 85, charging: true, registered: nil), "Limited to 60%", "Unknown is not described as calibration")
+    }
+
+    func testALimitMacOSNeverAppliesBecomesAWarningInsteadOfWaitingForever() {
+        func reading(limit: Int = 60, registered: [Int]? = [], external: Bool = true, enabled: Bool = true, toFull: Bool = false) -> ChargeLimitReading {
+            ChargeLimitReading(
+                isSupported: true,
+                agent: ChargeAgentState(limit: limit, enabled: enabled),
+                battery: BatteryPowerSource(percent: 85, isCharging: true, isOnExternalPower: external),
+                registration: registered.map { limits in
+                    ChargeLimitRegistration(entries: limits.map { .init(limit: $0, reason: ChargeLimitRegistration.manualReason, terminated: false) })
+                },
+                isChargingToFull: toFull
+            )
+        }
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading()), .waiting(limit: 60))
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading(registered: [60])), .settled)
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading(external: false)), .settled, "Nothing is enforced on battery")
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading(enabled: false)), .settled)
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading(toFull: true)), .settled, "Calibration is macOS's own override")
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: reading(registered: nil)), .unknown)
+        var unreadable = reading(external: false)
+        unreadable.agent = nil
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: unreadable), .settled, "On battery is settled even when the agent did not answer")
+        unreadable.battery = nil
+        XCTAssertEqual(ChargeLimitStatus.confirmation(of: unreadable), .unknown, "No battery reading says nothing either way")
+
+        let source = MutableReader(reading())
+        let clock = TestClock()
+        let limiter = ChargeLimitSwitch(reader: source, requester: RecordingRequester(), mode: .full, now: { clock.now })
+
+        XCTAssertEqual(limiter.snapshot().subtitle, "Waiting for macOS to apply 60%")
+        XCTAssertNil(limiter.snapshot().warning, "Seconds to a couple of minutes is normal")
+        clock.advance(ChargeLimitStatus.notAppliedDelay - 1)
+        XCTAssertNil(limiter.snapshot().warning)
+        clock.advance(2)
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.notAppliedWarning)
+
+        // One unreadable moment neither shows the warning nor restarts the clock.
+        source.set(reading(registered: nil))
+        XCTAssertNil(limiter.snapshot().warning)
+        source.set(reading())
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.notAppliedWarning)
+
+        // Once macOS enforces it the warning goes, and a later lapse starts counting afresh.
+        source.set(reading(registered: [60]))
+        XCTAssertNil(limiter.snapshot().warning)
+        source.set(reading())
+        XCTAssertNil(limiter.snapshot().warning)
+
+        // A different level, or time on battery, also starts over.
+        clock.advance(ChargeLimitStatus.notAppliedDelay + 1)
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.notAppliedWarning)
+        source.set(reading(limit: 70))
+        XCTAssertNil(limiter.snapshot().warning)
+        clock.advance(ChargeLimitStatus.notAppliedDelay + 1)
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.notAppliedWarning)
+        source.set(reading(limit: 70, external: false))
+        XCTAssertNil(limiter.snapshot().warning)
+        source.set(reading(limit: 70))
+        XCTAssertNil(limiter.snapshot().warning)
+
+        // Power connected or removed without a snapshot in between (the unplug read failed):
+        // the wait is counted from the change, so plugging in again does not warn at once.
+        clock.advance(ChargeLimitStatus.notAppliedDelay + 1)
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.notAppliedWarning)
+        limiter.powerSourceChanged()
+        XCTAssertNil(limiter.snapshot().warning)
+
+        // Calibration starting in the middle of a wait is macOS's own override, not a failure.
+        clock.advance(ChargeLimitStatus.notAppliedDelay + 1)
+        source.set(reading(limit: 70, toFull: true))
+        let calibrating = limiter.snapshot()
+        XCTAssertNil(calibrating.warning)
+        XCTAssertEqual(calibrating.subtitle, ChargeLimitStatus.chargingToFull)
+    }
+
+    func testEnforcementIsNotJudgedOnAMacOSThatHasNotBeenChecked() {
+        let waiting = ChargeLimitReading(
+            isSupported: true,
+            agent: ChargeAgentState(limit: 60, enabled: true),
+            battery: BatteryPowerSource(percent: 85, isCharging: true, isOnExternalPower: true),
+            registration: ChargeLimitRegistration.none
+        )
+        let clock = TestClock()
+        let limiter = ChargeLimitSwitch(reader: StubReader(reading: waiting), requester: RecordingRequester(), mode: .releaseOnly, now: { clock.now })
+        _ = limiter.snapshot()
+        clock.advance(ChargeLimitStatus.notAppliedDelay * 10)
+        XCTAssertEqual(limiter.snapshot().warning, ChargeLimitStatus.uncheckedSystemWarning,
+                       "powerd's output may mean something else there, so no claim is made about it")
+    }
+
+    func testAFailedCallToTheMacOSAgentOpensAFreshConnectionNextTime() throws {
+        let script = AgentClientScript()
+        let agent = PowerUIChargeAgent(timeout: 2) { script.makeClient() }
+        XCTAssertEqual(try agent.limitState(), ChargeAgentState(limit: 70, enabled: true))
+        XCTAssertEqual(try agent.limitState().limit, 70)
+        XCTAssertEqual(script.clientsMade, 1, "A working client is kept")
+
+        script.failsReads = true
+        XCTAssertThrowsError(try agent.limitState())
+        script.failsReads = false
+        XCTAssertEqual(try agent.limitState().limit, 70)
+        XCTAssertEqual(script.clientsMade, 2, "After a failed call the next one starts from a fresh client")
+
+        script.failsEnable = true
+        XCTAssertThrowsError(try agent.enable())
+        script.failsEnable = false
+        XCTAssertNoThrow(try agent.enable())
+        XCTAssertEqual(script.clientsMade, 3)
+
+        script.failsDisable = true
+        XCTAssertThrowsError(try agent.disable())
+        script.failsDisable = false
+        XCTAssertNoThrow(try agent.disable())
+        XCTAssertEqual(script.clientsMade, 4)
+
+        // "Not supported" cannot be told from a dead connection, so it is asked afresh each time
+        // and a restarted agent's "yes" gets through.
+        script.supported = false
+        XCTAssertEqual(agent.supportState(), false)
+        script.supported = true
+        XCTAssertEqual(agent.supportState(), true)
+        XCTAssertEqual(agent.supportState(), true)
+        XCTAssertEqual(script.clientsMade, 5)
+
+        // The private class missing altogether is "unsupported", and is looked for again later.
+        script.failsReads = true
+        XCTAssertThrowsError(try agent.limitState())
+        script.failsReads = false
+        script.clientAvailable = false
+        XCTAssertEqual(agent.supportState(), false)
+        XCTAssertThrowsError(try agent.limitState())
+        script.clientAvailable = true
+        XCTAssertEqual(try agent.limitState().limit, 70)
+    }
+
+    func testUndoingAFailedEnableTalksToMacOSThroughAFreshConnection() {
+        let script = AgentClientScript()
+        script.enabled = false
+        script.failsEnable = true
+        let system = FakeChargeSystem(enabled: false, limit: 80)
+        let controller = ChargeLimitController(
+            agent: PowerUIChargeAgent(timeout: 2) { script.makeClient() },
+            preferences: system, registration: system,
+            isSupportedSystem: { true }, isOnExternalPower: { true }, sleep: { _ in }
+        )
+        XCTAssertThrowsError(try controller.setLimit(60)) {
+            XCTAssertEqual($0 as? ChargeLimitFailure, .notEnabled)
+        }
+        XCTAssertEqual(script.clientsMade, 2, "The read that decides the undo does not reuse the client whose call failed")
+        XCTAssertEqual(system.events, ["write 60", "store 80"])
+    }
+
+    func testACallWhoseCallerGaveUpIsNotRunLate() throws {
+        let script = AgentClientScript()
+        let stall = DispatchSemaphore(value: 0)
+        script.stallReads = stall
+        let agent = PowerUIChargeAgent(timeout: 0.2) { script.makeClient() }
+        XCTAssertThrowsError(try agent.limitState()) // Stalls inside macOS and times out.
+        XCTAssertThrowsError(try agent.enable())     // Still queued behind it when its caller gives up.
+        stall.signal()
+        let deadline = Date().addingTimeInterval(3)
+        while agent.isBusy, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        XCTAssertFalse(agent.isBusy)
+        XCTAssertEqual(script.enableCalls, 0, "The limit must not come on after the request was reported failed")
     }
 
     func testStatusCarriesTheSystemLimitAndReportsOffUnknownAndUnsupported() {
@@ -905,7 +1075,7 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
             "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.",
             "System Settings may show 0% while the limit is below 80%.",
             "Choose charge limit", "Charge Limit options", "Enter your password to finish setup",
-            ChargeLimitFailure.notAdopted.message, ChargeLimitStatus.leftoverWarning,
+            ChargeLimitFailure.notAdopted.message, ChargeLimitStatus.leftoverWarning, ChargeLimitStatus.notAppliedWarning,
             ChargeLimitStatus.uncheckedSystemWarning, ChargeLimitStatus.releaseOnlyExplanation,
             "You can always change or remove the limit in System Settings > Battery > Charging.",
             SwitchStore.privilegedHelperUpdateFailedMessage, "Update Helper",
@@ -1046,6 +1216,70 @@ private final class FakeChargeSystem: ChargeAgentControlling, ChargePreferenceSt
     func registration() throws -> ChargeLimitRegistration {
         ChargeLimitRegistration(entries: registered.map { .init(limit: $0, reason: ChargeLimitRegistration.manualReason, terminated: false) })
     }
+}
+
+private final class MutableReader: ChargeLimitStateReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var reading: ChargeLimitReading
+    init(_ reading: ChargeLimitReading) { self.reading = reading }
+    func set(_ reading: ChargeLimitReading) { lock.withLock { self.reading = reading } }
+    func read() -> ChargeLimitReading { lock.withLock { reading } }
+}
+
+/// Time awake, as `ProcessInfo.systemUptime` counts it.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: TimeInterval = 1_000
+    var now: TimeInterval { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
+}
+
+/// What the fake macOS agent client does, shared by every client the wrapper creates.
+private final class AgentClientScript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made = 0
+    private var enables = 0
+    private var readsFail = false
+    private var enableFails = false
+    private var isSupported = true
+    private var disableFails = false
+    private var available = true
+    private var isEnabled = true
+    private var stall: DispatchSemaphore?
+    var clientsMade: Int { lock.withLock { made } }
+    var enableCalls: Int { lock.withLock { enables } }
+    var failsReads: Bool { get { lock.withLock { readsFail } } set { lock.withLock { readsFail = newValue } } }
+    var failsEnable: Bool { get { lock.withLock { enableFails } } set { lock.withLock { enableFails = newValue } } }
+    var supported: Bool { get { lock.withLock { isSupported } } set { lock.withLock { isSupported = newValue } } }
+    var failsDisable: Bool { get { lock.withLock { disableFails } } set { lock.withLock { disableFails = newValue } } }
+    var clientAvailable: Bool { get { lock.withLock { available } } set { lock.withLock { available = newValue } } }
+    var enabled: Bool { get { lock.withLock { isEnabled } } set { lock.withLock { isEnabled = newValue } } }
+    var stallReads: DispatchSemaphore? { get { lock.withLock { stall } } set { lock.withLock { stall = newValue } } }
+    func makeClient() -> (any ChargeLimitClientCalling)? {
+        guard clientAvailable else { return nil }
+        lock.withLock { made += 1 }
+        return FakeAgentClient(script: self)
+    }
+    func noteEnable() { lock.withLock { enables += 1 } }
+}
+
+private struct FakeAgentClient: ChargeLimitClientCalling {
+    let script: AgentClientScript
+    func isChargeLimitSupported() -> Bool { script.supported }
+    func readLimit(_ limit: UnsafeMutablePointer<Int>, enabled: UnsafeMutablePointer<ObjCBool>) throws {
+        script.stallReads?.wait()
+        if script.failsReads { throw ChargeLimitFailure.unreadable }
+        limit.pointee = 70
+        enabled.pointee = ObjCBool(script.enabled)
+    }
+    func enableLimit() throws {
+        script.noteEnable()
+        if script.failsEnable { throw ChargeLimitFailure.notEnabled }
+    }
+    func disableLimit() throws {
+        if script.failsDisable { throw ChargeLimitFailure.notDisabled }
+    }
+    func optimizedChargingState() -> Int { 1 }
 }
 
 private struct StubReader: ChargeLimitStateReading {
