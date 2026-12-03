@@ -3,12 +3,16 @@ import Foundation
 
 public final class SleepHelperServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "com.maxyu.macswitch.sleep-helper")
+    // A charge limit request waits on macOS for a moment, so it never shares the sleep queue.
+    let chargeQueue = DispatchQueue(label: "com.maxyu.macswitch.sleep-helper.charge-limit")
     let coordinator: SleepLeaseCoordinator
+    let chargeLimit: (any ChargeLimitControlling)?
     let requirement: String
     private var timer: DispatchSourceTimer?
     private var signals: [DispatchSourceSignal] = []
-    public init(coordinator: SleepLeaseCoordinator, requirement: String) {
+    public init(coordinator: SleepLeaseCoordinator, requirement: String, chargeLimit: (any ChargeLimitControlling)? = nil) {
         self.coordinator = coordinator
+        self.chargeLimit = chargeLimit
         self.requirement = requirement
     }
 
@@ -99,4 +103,22 @@ final class ClientSession: NSObject, SleepHelperProtocol, @unchecked Sendable {
             server.scheduleRecoveryOrExpiration()
         }
     }
+    // The limit is the system's own setting and outlives this connection by design:
+    // unlike a sleep lease, it is not withdrawn when the app disconnects.
+    func setChargeLimit(_ percent: Int, reply: @escaping (Int, String?) -> Void) {
+        let reply = ChargeReply(reply)
+        server.chargeQueue.async { [self] in
+            guard let controller = server.chargeLimit else {
+                reply.block(ChargeLimitOutcome.pending.rawValue, ChargeLimitFailure.unsupported.message)
+                return
+            }
+            do { reply.block(try controller.setLimit(percent).rawValue, nil) }
+            catch { reply.block(ChargeLimitOutcome.pending.rawValue, error.localizedDescription) }
+        }
+    }
+}
+
+final class ChargeReply: @unchecked Sendable {
+    let block: (Int, String?) -> Void
+    init(_ block: @escaping (Int, String?) -> Void) { self.block = block }
 }

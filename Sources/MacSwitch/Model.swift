@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import SleepHelperCore
 
 extension Notification.Name {
     static let openMacSwitchPreferences = Notification.Name("openMacSwitchPreferences")
@@ -40,6 +41,7 @@ enum SwitchKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case hideDock
     case lowPowerMode
     case energyMode
+    case chargeLimit
 
     var id: String { rawValue }
 
@@ -72,6 +74,7 @@ enum SwitchKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .hideDock: return "Hide Dock"
         case .lowPowerMode: return "Low Power Mode"
         case .energyMode: return "Energy Mode"
+        case .chargeLimit: return "Charge Limit"
         }
     }
 
@@ -104,6 +107,7 @@ enum SwitchKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .hideDock: return "dock.rectangle"
         case .lowPowerMode: return "battery.25percent"
         case .energyMode: return "bolt.circle.fill"
+        case .chargeLimit: return "battery.75percent"
         }
     }
 
@@ -138,7 +142,14 @@ enum SwitchKind: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 
     /// Do Not Disturb is hidden while its bundled Shortcuts helpers are removed.
-    var isOffered: Bool { self != .doNotDisturb }
+    /// Charge Limit exists only where macOS has the charge limit it controls.
+    var isOffered: Bool {
+        switch self {
+        case .doNotDisturb: return false
+        case .chargeLimit: return ChargeLimitSupport.isOfferedOnThisMac
+        default: return true
+        }
+    }
 }
 
 struct SwitchModeID: RawRepresentable, Hashable, Codable, Identifiable, Sendable {
@@ -633,6 +644,8 @@ struct SwitchSnapshot: Equatable, Sendable {
     var isAvailable: Bool
     var subtitle: String?
     var warning: String?
+    /// The numeric setting behind a switch that has one, such as the charge limit percent.
+    var level: Int? = nil
 
     static let off = SwitchSnapshot(isOn: false, isAvailable: true, subtitle: nil, warning: nil)
 }
@@ -758,8 +771,18 @@ final class SwitchStore: ObservableObject {
         }
     }
 
-    @Published var snapshots: [SwitchKind: SwitchSnapshot] = [:]
+    @Published var snapshots: [SwitchKind: SwitchSnapshot] = [:] {
+        didSet { adoptSystemChargeLimitIfNeeded() }
+    }
     lazy var nightShiftSettings = NightShiftSettingsModel(store: self)
+
+    /// The level the Charge Limit switch applies. It follows the system's own setting
+    /// whenever that changes elsewhere, so the two never disagree for long.
+    @Published private(set) var chargeLimitLevel: Int
+    private var chargeLimitApplyWorkItem: DispatchWorkItem?
+    private var chargeLimitEditPending = false
+    private var chargeLimitAdoptionHold = Date.distantPast
+    private var chargeLimitFollowUpGeneration = 0
 
     @Published private(set) var keepAwakeDuration: KeepAwakeDuration
     @Published private(set) var keepAwakeWhenLidClosed: Bool
@@ -965,6 +988,8 @@ final class SwitchStore: ObservableObject {
 
         shortcuts = Self.loadShortcuts(from: defaults)
 
+        chargeLimitLevel = ChargeLimitPreferences.storedLevel(in: defaults)
+
         let durationRaw = defaults.string(forKey: DefaultsKey.keepAwakeDuration)
         keepAwakeDuration = durationRaw.flatMap(KeepAwakeDuration.init(rawValue:)) ?? .indefinitely
         keepAwakeWhenLidClosed = defaults.bool(forKey: KeepAwakePreferences.keepAwakeWhenLidClosedKey)
@@ -1008,6 +1033,7 @@ final class SwitchStore: ObservableObject {
         if enableRuntimeServices {
             controller.onExternalChange = { [weak self] kind in
                 DispatchQueue.main.async {
+                    if kind == .chargeLimit, self?.enabledKinds.contains(.chargeLimit) != true { return }
                     self?.refresh(kind)
                     if kind == .keepAwake, self?.snapshots[.keepAwake]?.isOn == false {
                         self?.clearKeepAwakeRestoreState()
@@ -1062,6 +1088,48 @@ final class SwitchStore: ObservableObject {
                 hideKindFromDashboard(kind)
             }
         }
+    }
+
+    /// Chooses the charge limit and applies it. `debounced` is for steppers and sliders:
+    /// only the last value of a burst is sent, because macOS adopts each target slowly and
+    /// competing requests can leave an older one in force.
+    func setChargeLimitLevel(_ level: Int, debounced: Bool = false) {
+        let level = ChargeLimitPolicy.clamped(level)
+        chargeLimitApplyWorkItem?.cancel()
+        chargeLimitLevel = level
+        ChargeLimitPreferences.store(level, in: defaults)
+        chargeLimitEditPending = true
+        scheduleChargeLimitApply(after: debounced ? 0.9 : 0)
+    }
+
+    private func scheduleChargeLimitApply(after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in self?.applyChargeLimitLevel() }
+        chargeLimitApplyWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func applyChargeLimitLevel() {
+        chargeLimitApplyWorkItem = nil
+        guard !isActionBusy(.chargeLimit) else {
+            // The level changed while a request was in flight; send the new one after it.
+            scheduleChargeLimitApply(after: 0.5)
+            return
+        }
+        set(.chargeLimit, enabled: true)
+        if !actionsInProgress.contains(.chargeLimit) { chargeLimitEditPending = false }
+    }
+
+    /// The system setting is the source of truth. A limit set in System Settings, or by
+    /// another tool, becomes the level shown here; Mac Switch never writes its own back.
+    private func adoptSystemChargeLimitIfNeeded() {
+        // Right after a request the agent can still report the previous target for a moment.
+        guard !chargeLimitEditPending, chargeLimitApplyWorkItem == nil, Date() >= chargeLimitAdoptionHold,
+              let snapshot = snapshots[.chargeLimit], snapshot.isOn,
+              let level = snapshot.level, level != chargeLimitLevel,
+              (ChargeLimitPolicy.minimum...ChargeLimitPolicy.maximum).contains(level)
+        else { return }
+        chargeLimitLevel = level
+        ChargeLimitPreferences.store(level, in: defaults)
     }
 
     func setKeepAwakeDuration(_ duration: KeepAwakeDuration) {
@@ -2156,8 +2224,11 @@ final class SwitchStore: ObservableObject {
 
         let controller = self.controller
         let operationQueue = actionQueue(for: kind)
+        let chargeLimitLevel = self.chargeLimitLevel
         operationQueue.async { [weak self] in
-            let result = controller.set(kind, enabled: enabled, keepAwakeDuration: duration)
+            let result = kind == .chargeLimit
+                ? controller.setChargeLimit(enabled ? chargeLimitLevel : nil)
+                : controller.set(kind, enabled: enabled, keepAwakeDuration: duration)
             DispatchQueue.main.async {
                 self?.applySetResult(result, for: kind, enabled: enabled, actionVersion: actionVersion)
             }
@@ -2167,6 +2238,10 @@ final class SwitchStore: ObservableObject {
     private func applySetResult(_ result: SwitchOperationResult, for kind: SwitchKind, enabled: Bool, actionVersion: Int) {
         guard isCurrentAction(kind, version: actionVersion) else { return }
         actionsInProgress.remove(kind)
+        if kind == .chargeLimit {
+            if enabled, result.error == nil { chargeLimitAdoptionHold = Date().addingTimeInterval(10) }
+            chargeLimitEditPending = false
+        }
         if result.error == nil, kind == .doNotDisturb {
             updateDoNotDisturbExpiration(enabled: enabled)
         }
@@ -2375,6 +2450,11 @@ final class SwitchStore: ObservableObject {
         guard snapshots[kind]?.isOn == true else {
             return .readyToHide
         }
+        // A limit set in System Settings stays where it is when Mac Switch was never allowed
+        // to change it; hiding the row must not get stuck on an authorization it does not need.
+        if kind == .chargeLimit, !controller.canChangeChargeLimit {
+            return .readyToHide
+        }
         set(kind, enabled: false)
         if actionsInProgress.contains(kind) {
             return .waitingForDeactivation
@@ -2524,6 +2604,19 @@ final class SwitchStore: ObservableObject {
             for delay in [0.5, 2.0] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.refreshAsync(.handoff)
+                }
+            }
+            return
+        }
+        if kind == .chargeLimit {
+            // macOS adopts a target on its own schedule: within seconds on wall power, or only
+            // once the level changes while charging. Look again; never write again.
+            chargeLimitFollowUpGeneration += 1
+            let generation = chargeLimitFollowUpGeneration
+            for delay in [3.0, 15, 60, 150] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.chargeLimitFollowUpGeneration == generation else { return }
+                    self.refreshAsync(.chargeLimit)
                 }
             }
             return
@@ -3180,7 +3273,7 @@ private extension SwitchKind {
         case .stageManager, .hideWidgets, .muteMicrophone, .hideDesktopIcons,
              .darkMode, .bluetoothAudio, .handoff, .doNotDisturb, .nightShift,
              .trueTone, .playMusic, .showHiddenFiles, .screenResolution, .hideDock,
-             .lowPowerMode, .energyMode:
+             .lowPowerMode, .energyMode, .chargeLimit:
             return true
         default:
             return false

@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import SleepHelperCore
 import SwiftUI
 
 enum DashboardLayout {
@@ -914,6 +915,13 @@ private struct ControlRow: View {
                             quickMenuKind = isQuickMenuPresented ? nil : .nightShift
                         }
                     }
+                } else if kind == .chargeLimit {
+                    ChargeLimitLevelButton(store: store, isPresented: isQuickMenuPresented) {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            quickMenuOpeningEventNumber = NSApp.currentEvent?.eventNumber
+                            quickMenuKind = isQuickMenuPresented ? nil : .chargeLimit
+                        }
+                    }
                 } else if kind == .doNotDisturb {
                     DoNotDisturbDurationMenu(store: store)
                 }
@@ -1085,6 +1093,9 @@ struct DashboardRowQuickMenu: View {
         switch kind {
         case .keepAwake: return CGSize(width: QuickOptionsCardMetrics.width, height: min(247, availableHeight))
         case .nightShift: return CGSize(width: QuickOptionsCardMetrics.width, height: min(isCustomNightShift ? 257 : 213, availableHeight))
+        case .chargeLimit:
+            return CGSize(width: QuickOptionsCardMetrics.width,
+                          height: min(ChargeLimitQuickOptions.contentHeight + QuickOptionsCardMetrics.chromeHeight, availableHeight))
         default: return CGSize(width: 154, height: 84)
         }
     }
@@ -1113,6 +1124,13 @@ struct DashboardRowQuickMenu: View {
                 NightShiftQuickMenu(store: store, model: store.nightShiftSettings, availableHeight: availableHeight,
                                     hideDisabledReason: hideDisabledReason, configure: configure,
                                     hideFromMenu: hideFromMenu, dismiss: dismiss)
+            } else if kind == .chargeLimit {
+                QuickOptionsCard(title: store.switchTitle(kind), symbol: "battery.75percent", tint: kind.accentColor,
+                                 contentHeight: ChargeLimitQuickOptions.contentHeight, availableHeight: availableHeight,
+                                 hideDisabledReason: hideDisabledReason,
+                                 configure: configure, hideFromMenu: hideFromMenu, dismiss: dismiss) {
+                    ChargeLimitQuickOptions(store: store)
+                }
             } else {
                 VStack(spacing: 3) {
                     DashboardQuickMenuButton(symbol: "slider.horizontal.3", title: "Configure", subtitle: nil,
@@ -1589,6 +1607,108 @@ private struct DashboardScheduleButtonStyle: ButtonStyle {
     }
 }
 
+private struct ChargeLimitLevelButton: View {
+    @ObservedObject var store: SwitchStore
+    let isPresented: Bool
+    let openOptions: () -> Void
+
+    var body: some View {
+        Button(action: openOptions) {
+            HStack(spacing: 3) {
+                Text(verbatim: ChargeLimitStatus.percent(store.chargeLimitLevel))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .semibold))
+                    .rotationEffect(.degrees(isPresented ? 180 : 0))
+            }
+            .frame(width: 46, height: 26)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(DashboardScheduleButtonStyle(isPresented: isPresented))
+        .accessibilityLabel(Text("Charge Limit options"))
+        .accessibilityValue(Text(verbatim: ChargeLimitStatus.percent(store.chargeLimitLevel)))
+        .help("Choose charge limit")
+    }
+}
+
+/// A stepper for any level and one-tap presets. Choosing a level applies it.
+private struct ChargeLimitQuickOptions: View {
+    static let contentHeight: CGFloat = 96
+    @ObservedObject var store: SwitchStore
+    private let presets = [50, 60, 70, 80, 90]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                stepButton("minus", delta: -1, label: "Decrease charge limit")
+                Text(verbatim: ChargeLimitStatus.percent(store.chargeLimitLevel))
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .frame(width: 66)
+                    .accessibilityLabel(Text("Charge limit"))
+                stepButton("plus", delta: 1, label: "Increase charge limit")
+            }
+            .frame(height: 44)
+            QuickMenuDivider()
+            HStack(spacing: 4) {
+                ForEach(presets, id: \.self) { preset in
+                    ChargeLimitPresetChip(level: preset, isSelected: store.chargeLimitLevel == preset) {
+                        store.setChargeLimitLevel(preset)
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 34)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func stepButton(_ symbol: String, delta: Int, label: LocalizedStringKey) -> some View {
+        let target = store.chargeLimitLevel + delta
+        let isEnabled = (ChargeLimitPolicy.minimum...ChargeLimitPolicy.maximum).contains(target)
+        return Button {
+            // Debounced: a run of taps sends one request, for the level it ends on.
+            store.setChargeLimitLevel(target, debounced: true)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 30, height: 26)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityLabel(Text(label))
+    }
+}
+
+private struct ChargeLimitPresetChip: View {
+    let level: Int
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: ChargeLimitStatus.percent(level))
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background(isSelected ? Color.accentColor.opacity(colorScheme == .dark ? 0.30 : 0.14)
+                                       : Color.primary.opacity(hovered ? 0.09 : 0.045),
+                            in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onHover { hovered = $0 }
+    }
+}
+
 private struct KeepAwakeQuickOptions: View {
     @ObservedObject var store: SwitchStore
     private let minutes: [KeepAwakeDuration] = [.fiveMinutes, .fifteenMinutes, .twentyFiveMinutes, .thirtyMinutes]
@@ -1785,6 +1905,9 @@ private struct ErrorRemediation {
 private enum ErrorFixRouter {
     static func remediation(for message: String) -> ErrorRemediation? {
         let lowercased = message.lowercased()
+        if lowercased.contains("charge limit") {
+            return ErrorRemediation(title: "Open Charge Limit", symbol: "battery.75percent")
+        }
         if lowercased.contains("automation") || lowercased.contains("apple events") {
             return ErrorRemediation(title: "Open Automation", symbol: "gearshape")
         }
@@ -1854,6 +1977,10 @@ private enum ErrorFixRouter {
 
     static func route(message: String, store: SwitchStore) {
         let lowercased = message.lowercased()
+        if lowercased.contains("charge limit") {
+            openCustomize(.chargeLimit, store: store)
+            return
+        }
         if lowercased.contains("start at login") || lowercased.contains("launch agent") || lowercased.contains("login item") {
             clearLastErrorIfOpened(SystemSettingsLinks.openLoginItems(), store: store)
             store.refreshStartAtLoginStatusAsync()
@@ -2155,6 +2282,7 @@ private extension SwitchKind {
         case .hideDock: return "dock.rectangle"
         case .lowPowerMode: return "battery.25percent"
         case .energyMode: return "bolt.circle.fill"
+        case .chargeLimit: return "battery.75percent"
         }
     }
 
@@ -2187,6 +2315,7 @@ private extension SwitchKind {
         case .hideDock: return Color(red: 0.23, green: 0.60, blue: 0.72)
         case .lowPowerMode: return Color(red: 0.24, green: 0.66, blue: 0.32)
         case .energyMode: return Color(red: 0.98, green: 0.58, blue: 0.10)
+        case .chargeLimit: return Color(red: 0.16, green: 0.62, blue: 0.56)
         }
     }
 
@@ -4523,6 +4652,8 @@ private struct SwitchPreferencePanel: View {
                             XcodeCleanPreferencesPanel(store: store)
                         case .energyMode:
                             EnergyModePreferencesPanel(store: store)
+                        case .chargeLimit:
+                            ChargeLimitPreferencesPanel(store: store)
                         }
                     }
 
@@ -6716,6 +6847,166 @@ private struct LowPowerModePreferencesPanel: View {
     }
 }
 
+private struct ChargeLimitPreferencesPanel: View {
+    @ObservedObject var store: SwitchStore
+    @State private var sliderLevel = Double(ChargeLimitPolicy.defaultLimit)
+    @State private var helperReady = false
+    @State private var authorizing = false
+    @State private var authorizationError: String?
+    @Environment(\.locale) private var locale
+
+    private static let finishAuthorizationMessage = "Allow Mac Switch in Login Items & Extensions to finish authorization."
+
+    private var snapshot: SwitchSnapshot {
+        store.snapshots[.chargeLimit] ?? .off
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StatusSummaryRow(
+                symbol: "battery.75percent",
+                title: snapshot.isAvailable ? (snapshot.isOn ? "Charge Limit enabled" : "Charge Limit available") : "Charge Limit unavailable",
+                message: snapshot.warning ?? "Charge Limit sets the macOS charge limit, including levels below the 80% that System Settings offers."
+            )
+
+            if !helperReady {
+                // First, because nothing below works until the helper is allowed.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Authorize Charge Limit once in Login Items. Later changes do not request your password.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Authorize Charge Limit") { authorizeHelper() }
+                            .disabled(authorizing || !snapshot.isAvailable)
+                        if authorizing { ProgressView().controlSize(.small) }
+                    }
+                    if let authorizationError {
+                        Text(LocalizedStringKey(authorizationError)).font(.system(size: 12)).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Divider()
+            }
+
+            HStack(spacing: 10) {
+                Text("Limit:")
+                Slider(
+                    value: $sliderLevel,
+                    in: Double(ChargeLimitPolicy.minimum)...Double(ChargeLimitPolicy.maximum),
+                    step: 1
+                ) {
+                    Text("Charge limit")
+                } onEditingChanged: { editing in
+                    // Sent once, when the drag ends: macOS adopts each target slowly.
+                    if !editing { store.setChargeLimitLevel(Int(sliderLevel.rounded())) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 240)
+                Text(verbatim: ChargeLimitStatus.percent(Int(sliderLevel.rounded())))
+                    .monospacedDigit()
+                    .frame(width: 42, alignment: .trailing)
+                Stepper(
+                    "Charge limit",
+                    value: Binding(
+                        get: { store.chargeLimitLevel },
+                        set: { store.setChargeLimitLevel($0, debounced: true) }
+                    ),
+                    in: ChargeLimitPolicy.minimum...ChargeLimitPolicy.maximum
+                )
+                .labelsHidden()
+            }
+            .disabled(!snapshot.isAvailable)
+
+            HStack(spacing: 10) {
+                Button {
+                    store.toggle(.chargeLimit)
+                } label: {
+                    Label(snapshot.isOn ? "Turn Off" : "Turn On", systemImage: "battery.75percent")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!snapshot.isAvailable || store.isActionBusy(.chargeLimit))
+
+                Button {
+                    refreshHelperStatus()
+                    store.refreshAsync(.chargeLimit)
+                } label: {
+                    Label("Refresh Status", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isActionBusy(.chargeLimit))
+
+                Button {
+                    reportOpenResult(
+                        SystemSettingsLinks.openBattery(),
+                        store: store,
+                        failureMessage: "Could not open Battery settings."
+                    )
+                } label: {
+                    Label("Battery", systemImage: "battery.50percent")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Above the limit, the Mac runs on battery while plugged in until it reaches the limit.")
+                Text("macOS occasionally charges to full to calibrate the battery, whatever the limit.")
+                // Looked up by its exact text: a literal percent sign is escaped in a LocalizedStringKey.
+                Text(verbatim: L10n.localizedResource("System Settings may show 0% while the limit is below 80%.", locale: locale))
+                Text("Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if helperReady {
+                Label("Charge Limit access is ready", systemImage: "checkmark.shield")
+                    .font(.system(size: 12))
+            }
+        }
+        .onAppear {
+            sliderLevel = Double(store.chargeLimitLevel)
+            refreshHelperStatus()
+            store.refreshAsync(.chargeLimit)
+        }
+        .onChange(of: store.chargeLimitLevel) { _, level in
+            sliderLevel = Double(level)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshHelperStatus()
+        }
+    }
+
+    private func authorizeHelper() {
+        authorizing = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = SleepHelperClient.shared.authorize(for: .chargeLimit)
+            DispatchQueue.main.async {
+                authorizing = false
+                if error == SleepHelperClient.chargeLimitApprovalMessage {
+                    // Registered; the user finishes by allowing it in System Settings.
+                    authorizationError = Self.finishAuthorizationMessage
+                    SMAppService.openSystemSettingsLoginItems()
+                } else {
+                    authorizationError = error
+                }
+                refreshHelperStatus()
+            }
+        }
+    }
+
+    private func refreshHelperStatus() {
+        DispatchQueue.global(qos: .utility).async {
+            let ready = SleepHelperClient.shared.isReady
+            DispatchQueue.main.async {
+                helperReady = ready
+                if ready { authorizationError = nil }
+            }
+        }
+    }
+}
+
 private struct EnergyModePreferencesPanel: View {
     @ObservedObject var store: SwitchStore
     @State private var selectedMode = EnergyModePreferences.storedSelection
@@ -7001,6 +7292,8 @@ private extension SwitchKind {
             return "Toggles macOS Low Power Mode when this Mac reports support for it."
         case .energyMode:
             return "Use the Energy Mode options panel to choose the power mode this switch toggles."
+        case .chargeLimit:
+            return "Use the Charge Limit options panel to choose the level macOS stops charging at."
         }
     }
 }
