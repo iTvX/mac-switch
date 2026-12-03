@@ -346,3 +346,10 @@
 "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "从这台 Mac 上移除辅助程序。充电上限和合盖保持唤醒下次需要时会再次请求密码。";
 "Mac Switch needs your password to remove its helper." = "Mac Switch 需要你的密码来移除辅助程序。";
 "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Mac Switch 辅助程序已在“登录项与扩展”中被关闭。请在那里打开 Mac Switch，然后重试。";
+"macOS did not accept this charge limit." = "macOS 没有接受这个充电上限。";
+"Not checked on this macOS" = "尚未在此版本 macOS 上验证";
+"Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging." = "Mac Switch 尚未在此版本的 macOS 上验证，因此只能关闭上限。要设定上限，请使用“系统设置 > 电池 > 充电”。";
+"Still enforced by macOS" = "macOS 仍在执行此上限";
+"You can always change or remove the limit in System Settings > Battery > Charging." = "你随时可以在“系统设置 > 电池 > 充电”中更改或移除上限。";
+"Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch 无法更新辅助程序。请打开保持唤醒设置并选择“更新辅助程序”。";
+"Update Helper" = "更新辅助程序";

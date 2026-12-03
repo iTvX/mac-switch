@@ -346,3 +346,10 @@
 "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it.";
 "Mac Switch needs your password to remove its helper." = "Mac Switch needs your password to remove its helper.";
 "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again.";
+"macOS did not accept this charge limit." = "macOS did not accept this charge limit.";
+"Not checked on this macOS" = "Not checked on this macOS";
+"Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging." = "Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging.";
+"Still enforced by macOS" = "Still enforced by macOS";
+"You can always change or remove the limit in System Settings > Battery > Charging." = "You can always change or remove the limit in System Settings > Battery > Charging.";
+"Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper.";
+"Update Helper" = "Update Helper";

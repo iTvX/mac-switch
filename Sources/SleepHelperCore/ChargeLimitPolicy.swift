@@ -25,6 +25,13 @@ public enum ChargeLimitPolicy {
         majorVersion == supportedMajorVersion && isAppleSilicon && hasInternalBattery
     }
 
+    /// Turning a limit off uses the same calls System Settings makes, not the preference schema,
+    /// so it stays possible on a later macOS where setting one has not been checked. Otherwise a
+    /// limit set before a macOS upgrade could not be removed from Mac Switch afterwards.
+    public static func canRelease(majorVersion: Int, isAppleSilicon: Bool, hasInternalBattery: Bool) -> Bool {
+        majorVersion >= supportedMajorVersion && isAppleSilicon && hasInternalBattery
+    }
+
     public static var isAppleSilicon: Bool {
         #if arch(arm64)
         return true
@@ -51,6 +58,7 @@ public struct ChargeLimitFailure: LocalizedError, Equatable, Sendable {
     public static let invalidLimit = ChargeLimitFailure("Charge Limit accepts 50% to 99%.")
     public static let unreadable = ChargeLimitFailure("macOS could not report the charge limit.")
     public static let notSaved = ChargeLimitFailure("macOS did not save the charge limit.")
+    public static let notAdopted = ChargeLimitFailure("macOS did not accept this charge limit.")
     public static let notEnabled = ChargeLimitFailure("macOS could not turn on the charge limit.")
     public static let notDisabled = ChargeLimitFailure("macOS could not turn off the charge limit.")
     public static let notReleased = ChargeLimitFailure("macOS did not release the charge limit.")

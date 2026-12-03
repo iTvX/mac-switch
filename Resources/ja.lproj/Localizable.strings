@@ -346,3 +346,10 @@
 "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "このMacからヘルパーを削除します。充電上限とふたを閉じた状態でのスリープ防止は、次に必要になったときに再度パスワードを求めます。";
 "Mac Switch needs your password to remove its helper." = "Mac Switchのヘルパーを削除するにはパスワードが必要です。";
 "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Mac Switchのヘルパーが「ログイン項目と機能拡張」でオフになっています。そこでMac Switchをオンにしてから、もう一度お試しください。";
+"macOS did not accept this charge limit." = "macOSがこの充電上限を受け付けませんでした。";
+"Not checked on this macOS" = "このmacOSでは未検証です";
+"Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging." = "Mac SwitchはこのバージョンのmacOSで検証されていないため、上限をオフにすることだけができます。上限を設定するには「システム設定 > バッテリー > 充電」を使用してください。";
+"Still enforced by macOS" = "macOSがまだこの上限を適用しています";
+"You can always change or remove the limit in System Settings > Battery > Charging." = "上限は「システム設定 > バッテリー > 充電」でいつでも変更または解除できます。";
+"Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switchはヘルパーをアップデートできませんでした。スリープ防止の設定を開き、「ヘルパーをアップデート」を選択してください。";
+"Update Helper" = "ヘルパーをアップデート";

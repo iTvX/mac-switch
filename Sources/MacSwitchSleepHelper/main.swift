@@ -239,6 +239,13 @@ do {
                 isAppleSilicon: ChargeLimitPolicy.isAppleSilicon,
                 hasInternalBattery: BatteryPowerSource.hasInternalBattery
             )
+        },
+        canReleaseOnThisSystem: {
+            ChargeLimitPolicy.canRelease(
+                majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                isAppleSilicon: ChargeLimitPolicy.isAppleSilicon,
+                hasInternalBattery: BatteryPowerSource.hasInternalBattery
+            )
         }
     )
     let maintenance = InstalledHelperMaintenance(helperRequirement: helperRequirement)

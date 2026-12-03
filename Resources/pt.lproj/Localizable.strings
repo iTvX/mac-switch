@@ -346,3 +346,10 @@
 "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "Remove o auxiliar deste Mac. O limite de carga e manter ativo com a tampa fechada pedirão sua senha novamente na próxima vez que precisarem.";
 "Mac Switch needs your password to remove its helper." = "O Mac Switch precisa da sua senha para remover seu auxiliar.";
 "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "O auxiliar do Mac Switch está desativado em Itens de Início e Extensões. Ative o Mac Switch lá e tente novamente.";
+"macOS did not accept this charge limit." = "O macOS não aceitou este limite de carga.";
+"Not checked on this macOS" = "Não verificado neste macOS";
+"Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging." = "O Mac Switch não foi verificado com esta versão do macOS e, por isso, só pode desativar o limite. Para definir um limite, use Ajustes do Sistema > Bateria > Recarga.";
+"Still enforced by macOS" = "Ainda aplicado pelo macOS";
+"You can always change or remove the limit in System Settings > Battery > Charging." = "Você sempre pode alterar ou remover o limite em Ajustes do Sistema > Bateria > Recarga.";
+"Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "O Mac Switch não conseguiu atualizar seu auxiliar. Abra os ajustes de Manter ativo e escolha Atualizar auxiliar.";
+"Update Helper" = "Atualizar auxiliar";
