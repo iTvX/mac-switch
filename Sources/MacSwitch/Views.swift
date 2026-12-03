@@ -1723,7 +1723,7 @@ private struct KeepAwakeQuickOptions: View {
             }
             QuickMenuDivider()
             QuickMenuToggle(title: "Keep awake when the lid is closed",
-                            explanation: "Authorize Keep Awake once in Login Items. Later changes do not request your password.",
+                            explanation: "Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again.",
                             isOn: Binding(get: { store.keepAwakeWhenLidClosed }, set: { store.setKeepAwakeWhenLidClosed($0) }),
                             isEnabled: !store.isActionBusy(.keepAwake))
         }
@@ -1908,6 +1908,9 @@ private enum ErrorFixRouter {
         if lowercased.contains("charge limit") {
             return ErrorRemediation(title: "Open Charge Limit", symbol: "battery.75percent")
         }
+        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access") {
+            return ErrorRemediation(title: "Open Settings", symbol: "switch.2")
+        }
         if lowercased.contains("automation") || lowercased.contains("apple events") {
             return ErrorRemediation(title: "Open Automation", symbol: "gearshape")
         }
@@ -1979,6 +1982,11 @@ private enum ErrorFixRouter {
         let lowercased = message.lowercased()
         if lowercased.contains("charge limit") {
             openCustomize(.chargeLimit, store: store)
+            return
+        }
+        // Authorization starts from the Authorize button in Keep Awake settings.
+        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access") {
+            openCustomize(.keepAwake, store: store)
             return
         }
         if lowercased.contains("start at login") || lowercased.contains("launch agent") || lowercased.contains("login item") {
@@ -5328,8 +5336,6 @@ private struct KeepAwakePreferencesPanel: View {
     @ObservedObject var store: SwitchStore
     @State private var sleepDisabled = false
     @State private var helperReady = false
-    @State private var authorizing = false
-    @State private var authorizationError: String?
     @State private var sleepStatusLoading = false
     @State private var pendingSleepStatusRefresh = false
 
@@ -5366,27 +5372,23 @@ private struct KeepAwakePreferencesPanel: View {
             ))
             .disabled(store.isActionBusy(.keepAwake))
 
-            Text("Authorize Keep Awake once in Login Items. Later changes do not request your password.")
+            Text("Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 if helperReady {
-                    Label("Keep Awake access is ready", systemImage: "checkmark.shield")
-                        .font(.system(size: 12))
+                    PrivilegedHelperStatusRow(store: store, readyTitle: "Keep Awake access is ready")
                     if store.snapshots[.keepAwake]?.isOn == true {
                         Button("Apply to current session") { store.retryKeepAwakeLidSetup() }
                             .disabled(store.isActionBusy(.keepAwake))
                     }
                 } else {
-                    Button("Authorize Keep Awake") { authorizeHelper() }
-                        .disabled(authorizing || store.isActionBusy(.keepAwake))
-                    if authorizing { ProgressView().controlSize(.small) }
+                    Button("Authorize Keep Awake") { store.installPrivilegedHelper(for: .keepAwake) }
+                        .disabled(store.privilegedHelperInstalling || store.isActionBusy(.keepAwake))
+                    if store.privilegedHelperInstalling { ProgressView().controlSize(.small) }
                 }
-            }
-            if let authorizationError {
-                Text(LocalizedStringKey(authorizationError)).font(.system(size: 12)).foregroundStyle(.orange)
             }
 
             HStack(spacing: 10) {
@@ -5412,21 +5414,9 @@ private struct KeepAwakePreferencesPanel: View {
             }
         }
         .onAppear { refreshSleepStatus() }
+        .onChange(of: store.privilegedHelperRevision) { _, _ in refreshSleepStatus() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshSleepStatus()
-        }
-    }
-
-    private func authorizeHelper() {
-        authorizing = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let error = SleepHelperClient.shared.authorize()
-            DispatchQueue.main.async {
-                authorizing = false
-                authorizationError = error
-                if error == SleepHelperClient.approvalMessage { SMAppService.openSystemSettingsLoginItems() }
-                refreshSleepStatus()
-            }
         }
     }
 
@@ -5442,7 +5432,6 @@ private struct KeepAwakePreferencesPanel: View {
             DispatchQueue.main.async {
                 sleepDisabled = disabled
                 helperReady = ready
-                if ready { authorizationError = nil }
                 let shouldRefreshAgain = pendingSleepStatusRefresh
                 pendingSleepStatusRefresh = false
                 sleepStatusLoading = false
@@ -5459,7 +5448,7 @@ private struct KeepAwakePreferencesPanel: View {
         }
         return sleepDisabled
             ? "System sleep is disabled while Keep Awake is active."
-            : "Authorize Keep Awake once in Login Items. Later changes do not request your password."
+            : "Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again."
     }
 }
 
@@ -6851,11 +6840,7 @@ private struct ChargeLimitPreferencesPanel: View {
     @ObservedObject var store: SwitchStore
     @State private var sliderLevel = Double(ChargeLimitPolicy.defaultLimit)
     @State private var helperReady = false
-    @State private var authorizing = false
-    @State private var authorizationError: String?
     @Environment(\.locale) private var locale
-
-    private static let finishAuthorizationMessage = "Allow Mac Switch in Login Items & Extensions to finish authorization."
 
     private var snapshot: SwitchSnapshot {
         store.snapshots[.chargeLimit] ?? .off
@@ -6872,18 +6857,14 @@ private struct ChargeLimitPreferencesPanel: View {
             if !helperReady {
                 // First, because nothing below works until the helper is allowed.
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Authorize Charge Limit once in Login Items. Later changes do not request your password.")
+                    Text("Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again.")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button("Authorize Charge Limit") { authorizeHelper() }
-                            .disabled(authorizing || !snapshot.isAvailable)
-                        if authorizing { ProgressView().controlSize(.small) }
-                    }
-                    if let authorizationError {
-                        Text(LocalizedStringKey(authorizationError)).font(.system(size: 12)).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Authorize Charge Limit") { store.installPrivilegedHelper(for: .chargeLimit) }
+                            .disabled(store.privilegedHelperInstalling || !snapshot.isAvailable)
+                        if store.privilegedHelperInstalling { ProgressView().controlSize(.small) }
                     }
                 }
 
@@ -6961,8 +6942,7 @@ private struct ChargeLimitPreferencesPanel: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if helperReady {
-                Label("Charge Limit access is ready", systemImage: "checkmark.shield")
-                    .font(.system(size: 12))
+                PrivilegedHelperStatusRow(store: store, readyTitle: "Charge Limit access is ready")
             }
         }
         .onAppear {
@@ -6973,7 +6953,7 @@ private struct ChargeLimitPreferencesPanel: View {
         .onChange(of: store.chargeLimitLevel) { _, level in
             sliderLevel = Double(level)
         }
-        .onChange(of: store.chargeLimitAuthorizationPending) { _, _ in
+        .onChange(of: store.privilegedHelperRevision) { _, _ in
             refreshHelperStatus()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -6981,31 +6961,27 @@ private struct ChargeLimitPreferencesPanel: View {
         }
     }
 
-    private func authorizeHelper() {
-        authorizing = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let error = SleepHelperClient.shared.authorize(for: .chargeLimit)
-            DispatchQueue.main.async {
-                authorizing = false
-                if error == SleepHelperClient.chargeLimitApprovalMessage {
-                    // Registered; the user finishes by allowing it in System Settings.
-                    authorizationError = Self.finishAuthorizationMessage
-                    SMAppService.openSystemSettingsLoginItems()
-                } else {
-                    authorizationError = error
-                }
-                refreshHelperStatus()
-            }
-        }
-    }
-
     private func refreshHelperStatus() {
         DispatchQueue.global(qos: .utility).async {
             let ready = SleepHelperClient.shared.isReady
-            DispatchQueue.main.async {
-                helperReady = ready
-                if ready { authorizationError = nil }
-            }
+            DispatchQueue.main.async { helperReady = ready }
+        }
+    }
+}
+
+/// Shown once the helper is installed: its status and a way to take it off the Mac.
+private struct PrivilegedHelperStatusRow: View {
+    @ObservedObject var store: SwitchStore
+    let readyTitle: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label(LocalizedStringKey(readyTitle), systemImage: "checkmark.shield")
+                .font(.system(size: 12))
+            Button("Remove Helper") { store.uninstallPrivilegedHelper() }
+                .controlSize(.small)
+                .disabled(store.privilegedHelperInstalling)
+                .help(Text("Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it."))
         }
     }
 }

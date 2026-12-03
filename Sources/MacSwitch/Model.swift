@@ -782,14 +782,11 @@ final class SwitchStore: ObservableObject {
     private var chargeLimitApplyWorkItem: DispatchWorkItem?
     private var chargeLimitEditPending = false
     private var chargeLimitAdoptionHold = Date.distantPast
-    /// The helper is registered and waiting to be allowed in System Settings.
-    @Published private(set) var chargeLimitAuthorizationPending = false
-    /// What to do once it is allowed: a level to set, or nil to release the limit.
-    private var chargeLimitRequestAwaitingAuthorization: Int??
-    private var chargeLimitAuthorizationGeneration = 0
-    static let chargeLimitAuthorizationPrompt = "Allow Mac Switch in Login Items"
-    static let chargeLimitAuthorizationPollInterval: TimeInterval = 2
-    static let chargeLimitAuthorizationPollLimit = 150
+    /// The password dialog that installs the helper is open.
+    @Published private(set) var privilegedHelperInstalling = false
+    /// Bumped when the helper is installed or removed, so settings panels re-read its state.
+    @Published private(set) var privilegedHelperRevision = 0
+    static let chargeLimitAuthorizationPrompt = "Enter your password to finish setup"
     private var chargeLimitFollowUpGeneration = 0
 
     @Published private(set) var keepAwakeDuration: KeepAwakeDuration
@@ -1127,64 +1124,64 @@ final class SwitchStore: ObservableObject {
         if !actionsInProgress.contains(.chargeLimit) { chargeLimitEditPending = false }
     }
 
-    /// Registers the helper, opens Login Items, and waits for the user to allow it. The request
-    /// that started this is then sent without another click.
+    /// Installs the helper behind one password prompt, then calls back with whether it is ready.
+    /// Closing the dialog is not an error; a failed install is reported.
+    func installPrivilegedHelper(for feature: HelperFeature = .chargeLimit, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        guard !privilegedHelperInstalling else { return }
+        privilegedHelperInstalling = true
+        refreshChargeLimitAuthorizationPrompt()
+        let controller = self.controller
+        let prompt = L10n.localizedResource(
+            PrivilegedHelperInstaller.promptKey,
+            locale: Locale(identifier: effectiveLanguage.localeIdentifier)
+        )
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = controller.installPrivilegedHelper(for: feature, prompt: prompt)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.privilegedHelperInstalling = false
+                self.privilegedHelperRevision += 1
+                self.refreshChargeLimitAuthorizationPrompt()
+                if case .failed(let message) = result { self.lastError = message }
+                completion?(result == .installed)
+            }
+        }
+    }
+
+    func uninstallPrivilegedHelper() {
+        guard !privilegedHelperInstalling else { return }
+        privilegedHelperInstalling = true
+        let controller = self.controller
+        let prompt = L10n.localizedResource(
+            PrivilegedHelperInstaller.removalPromptKey,
+            locale: Locale(identifier: effectiveLanguage.localeIdentifier)
+        )
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let error = controller.uninstallPrivilegedHelper(prompt: prompt)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.privilegedHelperInstalling = false
+                self.privilegedHelperRevision += 1
+                if let error { self.lastError = error }
+                self.refreshAsync(.chargeLimit)
+            }
+        }
+    }
+
+    /// The first use of Charge Limit installs the helper, then sends the request that started it.
     private func beginChargeLimitAuthorization(thenApplying level: Int?) {
-        chargeLimitRequestAwaitingAuthorization = .some(level)
-        chargeLimitAuthorizationPending = true
-        chargeLimitAuthorizationGeneration += 1
-        let generation = chargeLimitAuthorizationGeneration
-        refreshChargeLimitAuthorizationPrompt()
-        let controller = self.controller
-        actionQueue(for: .chargeLimit).async { [weak self] in
-            let error = controller.beginChargeLimitAuthorization()
-            DispatchQueue.main.async {
-                guard let self, self.chargeLimitAuthorizationGeneration == generation else { return }
-                if let error {
-                    self.endChargeLimitAuthorization()
-                    self.lastError = error
-                    return
-                }
-                self.pollChargeLimitAuthorization(generation: generation, remaining: Self.chargeLimitAuthorizationPollLimit)
+        installPrivilegedHelper(for: .chargeLimit) { [weak self] installed in
+            guard let self, installed else {
+                self?.refreshAsync(.chargeLimit)
+                return
             }
+            self.set(.chargeLimit, enabled: level != nil)
         }
-    }
-
-    private func pollChargeLimitAuthorization(generation: Int, remaining: Int) {
-        guard chargeLimitAuthorizationGeneration == generation, chargeLimitAuthorizationPending else { return }
-        let controller = self.controller
-        actionQueue(for: .chargeLimit).async { [weak self] in
-            let allowed = controller.canChangeChargeLimit
-            DispatchQueue.main.async {
-                guard let self, self.chargeLimitAuthorizationGeneration == generation,
-                      self.chargeLimitAuthorizationPending else { return }
-                if allowed {
-                    let request = self.chargeLimitRequestAwaitingAuthorization
-                    self.endChargeLimitAuthorization()
-                    if let request { self.set(.chargeLimit, enabled: request != nil) }
-                } else if remaining > 0 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.chargeLimitAuthorizationPollInterval) { [weak self] in
-                        self?.pollChargeLimitAuthorization(generation: generation, remaining: remaining - 1)
-                    }
-                } else {
-                    // Stop waiting; the next click on the switch starts over.
-                    self.endChargeLimitAuthorization()
-                }
-            }
-        }
-    }
-
-    private func endChargeLimitAuthorization() {
-        guard chargeLimitAuthorizationPending || chargeLimitRequestAwaitingAuthorization != nil else { return }
-        chargeLimitAuthorizationGeneration += 1
-        chargeLimitAuthorizationPending = false
-        chargeLimitRequestAwaitingAuthorization = nil
-        refreshChargeLimitAuthorizationPrompt()
     }
 
     private func refreshChargeLimitAuthorizationPrompt() {
         guard var snapshot = snapshots[.chargeLimit] else { return }
-        if chargeLimitAuthorizationPending {
+        if privilegedHelperInstalling {
             snapshot.warning = Self.chargeLimitAuthorizationPrompt
         } else if snapshot.warning == Self.chargeLimitAuthorizationPrompt {
             snapshot.warning = nil
@@ -1222,6 +1219,18 @@ final class SwitchStore: ObservableObject {
     }
 
     func setKeepAwakeWhenLidClosed(_ enabled: Bool) {
+        guard !isActionBusy(.keepAwake), keepAwakeWhenLidClosed != enabled else { return }
+        // Lid-closed mode needs the helper; the first time, install it and then turn the mode on.
+        if enabled, !controller.isPrivilegedHelperReady {
+            installPrivilegedHelper(for: .keepAwake) { [weak self] installed in
+                if installed { self?.applyKeepAwakeWhenLidClosed(true) }
+            }
+            return
+        }
+        applyKeepAwakeWhenLidClosed(enabled)
+    }
+
+    private func applyKeepAwakeWhenLidClosed(_ enabled: Bool) {
         guard !isActionBusy(.keepAwake), keepAwakeWhenLidClosed != enabled else { return }
         let previousValue = keepAwakeWhenLidClosed
         keepAwakeWhenLidClosed = enabled
@@ -2322,7 +2331,6 @@ final class SwitchStore: ObservableObject {
                 completePendingHideAfterDeactivation(for: kind, enabled: enabled, error: result.error)
                 return
             }
-            endChargeLimitAuthorization()
         }
         if result.error == nil, kind == .doNotDisturb {
             updateDoNotDisturbExpiration(enabled: enabled)
@@ -2534,7 +2542,7 @@ final class SwitchStore: ObservableObject {
         }
         // A limit set in System Settings stays where it is when Mac Switch was never allowed
         // to change it; hiding the row must not get stuck on an authorization it does not need.
-        if kind == .chargeLimit, !controller.canChangeChargeLimit {
+        if kind == .chargeLimit, !controller.isPrivilegedHelperReady {
             return .readyToHide
         }
         set(kind, enabled: false)
@@ -3110,7 +3118,7 @@ final class SwitchStore: ObservableObject {
         if kind == .doNotDisturb {
             return decoratedDoNotDisturbSnapshot(snapshot)
         }
-        if kind == .chargeLimit, chargeLimitAuthorizationPending, snapshot.warning == nil {
+        if kind == .chargeLimit, privilegedHelperInstalling, snapshot.warning == nil {
             var updated = snapshot
             updated.warning = Self.chargeLimitAuthorizationPrompt
             return updated

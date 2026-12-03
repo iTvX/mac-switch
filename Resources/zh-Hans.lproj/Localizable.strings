@@ -222,7 +222,6 @@
 
 /* Quiet dashboard and one-time Keep Awake access */
 "Checked when used" = "操作时确认状态";
-"Authorize Keep Awake once in Login Items. Later changes do not request your password." = "在登录项中授权保持唤醒一次，之后更改设置无需再次输入密码。";
 "Authorize Keep Awake" = "授权保持唤醒";
 "Keep Awake access is ready" = "保持唤醒权限已就绪";
 "Apply to current session" = "应用到当前会话";
@@ -332,8 +331,6 @@
 "Increase charge limit" = "提高充电上限";
 "Authorize Charge Limit" = "授权充电上限";
 "Charge Limit access is ready" = "充电上限权限已就绪";
-"Authorize Charge Limit once in Login Items. Later changes do not request your password." = "在登录项中授权充电上限一次，之后更改设置无需再次输入密码。";
-"Allow Mac Switch in Login Items & Extensions to finish authorization." = "请在“登录项与扩展”中允许 Mac Switch 以完成授权。";
 "Above the limit, the Mac runs on battery while plugged in until it reaches the limit." = "电量高于上限时，即使接着电源，Mac 也会使用电池供电，直到降至上限。";
 "macOS occasionally charges to full to calibrate the battery, whatever the limit." = "无论上限是多少，macOS 偶尔会充满电以校准电池。";
 "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS." = "移除 Mac Switch 前请先关闭此开关，否则上限会保留在 macOS 中。";
@@ -341,4 +338,11 @@
 "Choose charge limit" = "选择充电上限";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "在充电上限选项面板中选择 macOS 停止充电的电量。";
 "Charge Limit options" = "充电上限选项";
-"Allow Mac Switch in Login Items" = "请在“登录项”中允许 Mac Switch";
+"Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again." = "用 Mac 密码授权保持唤醒一次，之后更改设置和更新应用都不会再询问。";
+"Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again." = "用 Mac 密码授权充电上限一次，之后更改设置和更新应用都不会再询问。";
+"Enter your password to finish setup" = "请输入密码以完成设置";
+"Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again." = "Mac Switch 需要你的密码来安装辅助程序，只需一次。充电上限和合盖保持唤醒会用到它，之后更改设置和更新应用都不会再询问。";
+"Remove Helper" = "移除辅助程序";
+"Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "从这台 Mac 上移除辅助程序。充电上限和合盖保持唤醒下次需要时会再次请求密码。";
+"Mac Switch needs your password to remove its helper." = "Mac Switch 需要你的密码来移除辅助程序。";
+"The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Mac Switch 辅助程序已在“登录项与扩展”中被关闭。请在那里打开 Mac Switch，然后重试。";

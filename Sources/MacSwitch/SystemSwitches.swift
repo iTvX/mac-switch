@@ -292,19 +292,21 @@ protocol SystemSwitchControlling: AnyObject, Sendable {
     func restoreNightShift(_ point: NightShiftRestorePoint, keepAwakeDuration: KeepAwakeDuration) -> SwitchOperationResult
     /// A level sets the macOS charge limit; nil releases it.
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult
-    /// Whether the privileged helper that changes the charge limit has been allowed.
-    var canChangeChargeLimit: Bool { get }
-    /// Registers the helper and opens the Login Items settings where the user allows it.
-    /// Returns a message only when registration itself failed.
-    func beginChargeLimitAuthorization() -> String?
+    /// Whether the privileged helper used by Charge Limit and lid-closed Keep Awake is installed.
+    var isPrivilegedHelperReady: Bool { get }
+    /// Installs the helper behind one administrator password prompt. Blocks until answered.
+    func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult
+    /// Removes the helper from the system behind the administrator password. Blocks until answered.
+    func uninstallPrivilegedHelper(prompt: String) -> String?
 }
 
 extension SystemSwitchControlling {
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
         set(.chargeLimit, enabled: level != nil, keepAwakeDuration: .indefinitely)
     }
-    var canChangeChargeLimit: Bool { true }
-    func beginChargeLimitAuthorization() -> String? { nil }
+    var isPrivilegedHelperReady: Bool { true }
+    func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult { .installed }
+    func uninstallPrivilegedHelper(prompt: String) -> String? { nil }
 
     func captureDeviceRestorePoint(for kind: SwitchKind) -> DeviceModeRestorePoint? { nil }
     func setDevice(_ point: DeviceModeRestorePoint, kind: SwitchKind, enabled: Bool, duration: KeepAwakeDuration) -> SwitchOperationResult {
@@ -557,14 +559,14 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
         )
     }
 
-    var canChangeChargeLimit: Bool { SleepHelperClient.shared.isReady }
+    var isPrivilegedHelperReady: Bool { SleepHelperClient.shared.isReady }
 
-    func beginChargeLimitAuthorization() -> String? {
-        let error = SleepHelperClient.shared.authorize(for: .chargeLimit)
-        guard error == SleepHelperClient.chargeLimitApprovalMessage else { return error }
-        // Registered and waiting for the user: take them straight to the switch to turn on.
-        DispatchQueue.main.async { SMAppService.openSystemSettingsLoginItems() }
-        return nil
+    func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult {
+        SleepHelperClient.shared.install(for: feature, prompt: prompt)
+    }
+
+    func uninstallPrivilegedHelper(prompt: String) -> String? {
+        SleepHelperClient.shared.uninstall(prompt: prompt)
     }
 
     func setKeepAwake(enabled: Bool, duration: TimeInterval?, defaultDuration: KeepAwakeDuration) -> SwitchOperationResult {

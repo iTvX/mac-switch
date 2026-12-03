@@ -222,7 +222,6 @@
 
 /* Quiet dashboard and one-time Keep Awake access */
 "Checked when used" = "사용 시 상태 확인";
-"Authorize Keep Awake once in Login Items. Later changes do not request your password." = "로그인 항목에서 한 번 허용하면 이후 변경 시 암호를 묻지 않습니다.";
 "Authorize Keep Awake" = "잠자기 방지 허용";
 "Keep Awake access is ready" = "잠자기 방지 권한 준비됨";
 "Apply to current session" = "현재 세션에 적용";
@@ -332,8 +331,6 @@
 "Increase charge limit" = "충전 한도 높이기";
 "Authorize Charge Limit" = "충전 한도 허용";
 "Charge Limit access is ready" = "충전 한도 권한 준비됨";
-"Authorize Charge Limit once in Login Items. Later changes do not request your password." = "로그인 항목에서 충전 한도를 한 번 허용하면 이후 변경 시 암호를 묻지 않습니다.";
-"Allow Mac Switch in Login Items & Extensions to finish authorization." = "로그인 항목 및 확장 프로그램에서 Mac Switch를 허용하여 승인을 완료하세요.";
 "Above the limit, the Mac runs on battery while plugged in until it reaches the limit." = "한도보다 높으면 전원에 연결되어 있어도 한도에 도달할 때까지 배터리로 작동합니다.";
 "macOS occasionally charges to full to calibrate the battery, whatever the limit." = "macOS는 한도와 관계없이 배터리 보정을 위해 가끔 완전히 충전합니다.";
 "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS." = "Mac Switch를 제거하기 전에 스위치를 끄세요. 그렇지 않으면 한도가 macOS에 남습니다.";
@@ -341,4 +338,11 @@
 "Choose charge limit" = "충전 한도 선택";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "충전 한도 옵션 패널에서 macOS가 충전을 멈출 수준을 선택합니다.";
 "Charge Limit options" = "충전 한도 옵션";
-"Allow Mac Switch in Login Items" = "로그인 항목에서 Mac Switch를 허용하세요";
+"Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again." = "Mac 암호로 잠자기 방지를 한 번 허용하면 이후 변경이나 업데이트 시 다시 묻지 않습니다.";
+"Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again." = "Mac 암호로 충전 한도를 한 번 허용하면 이후 변경이나 업데이트 시 다시 묻지 않습니다.";
+"Enter your password to finish setup" = "설정을 완료하려면 암호를 입력하세요";
+"Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again." = "Mac Switch가 도우미를 설치하려면 암호가 한 번 필요합니다. 충전 한도와 덮개를 닫은 상태의 잠자기 방지에 사용되며, 이후 변경이나 업데이트 시 다시 묻지 않습니다.";
+"Remove Helper" = "도우미 제거";
+"Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "이 Mac에서 도우미를 제거합니다. 충전 한도와 덮개를 닫은 상태의 잠자기 방지는 다음에 필요할 때 다시 암호를 묻습니다.";
+"Mac Switch needs your password to remove its helper." = "Mac Switch 도우미를 제거하려면 암호가 필요합니다.";
+"The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Mac Switch 도우미가 로그인 항목 및 확장 프로그램에서 꺼져 있습니다. 그곳에서 Mac Switch를 켠 다음 다시 시도하세요.";

@@ -43,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(Self.requiresRegularActivation ? .regular : .accessory)
         if !Self.automatedTestMode {
             softwareUpdates.start()
+            // After an update: drop the old System Settings registration and let the installed
+            // helper replace itself with the one in this build. Neither asks for a password.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                SleepHelperClient.shared.removeLegacyRegistration()
+                SleepHelperClient.shared.updateInstalledHelperIfNeeded()
+            }
         }
 
         let item = NSStatusBar.system.statusItem(withLength: statusItemWidth)

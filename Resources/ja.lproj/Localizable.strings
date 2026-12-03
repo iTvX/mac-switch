@@ -222,7 +222,6 @@
 
 /* Quiet dashboard and one-time Keep Awake access */
 "Checked when used" = "操作時に状態を確認";
-"Authorize Keep Awake once in Login Items. Later changes do not request your password." = "ログイン項目で一度許可すると、以降の変更でパスワードは不要です。";
 "Authorize Keep Awake" = "スリープ防止を許可";
 "Keep Awake access is ready" = "スリープ防止の許可済み";
 "Apply to current session" = "現在のセッションに適用";
@@ -332,8 +331,6 @@
 "Increase charge limit" = "充電上限を上げる";
 "Authorize Charge Limit" = "充電上限を許可";
 "Charge Limit access is ready" = "充電上限の許可済み";
-"Authorize Charge Limit once in Login Items. Later changes do not request your password." = "ログイン項目で充電上限を一度許可すると、以降の変更でパスワードは不要です。";
-"Allow Mac Switch in Login Items & Extensions to finish authorization." = "「ログイン項目と機能拡張」でMac Switchを許可して、認証を完了してください。";
 "Above the limit, the Mac runs on battery while plugged in until it reaches the limit." = "上限を超えている間は、電源に接続していても上限に下がるまでバッテリーで動作します。";
 "macOS occasionally charges to full to calibrate the battery, whatever the limit." = "macOSは上限に関係なく、バッテリーの調整のために時々フル充電します。";
 "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS." = "Mac Switchを削除する前にスイッチをオフにしてください。オフにしないと上限がmacOSに残ります。";
@@ -341,4 +338,11 @@
 "Choose charge limit" = "充電上限を選択";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "充電上限のオプションパネルで、macOSが充電を停止するレベルを選択します。";
 "Charge Limit options" = "充電上限のオプション";
-"Allow Mac Switch in Login Items" = "「ログイン項目」でMac Switchを許可してください";
+"Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again." = "Macのパスワードでスリープ防止を一度許可すると、以降の変更やアップデートで再度求められることはありません。";
+"Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again." = "Macのパスワードで充電上限を一度許可すると、以降の変更やアップデートで再度求められることはありません。";
+"Enter your password to finish setup" = "パスワードを入力して設定を完了してください";
+"Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again." = "Mac Switchのヘルパーをインストールするため、パスワードが一度だけ必要です。充電上限とふたを閉じた状態でのスリープ防止で使用し、以降の変更やアップデートで再度求められることはありません。";
+"Remove Helper" = "ヘルパーを削除";
+"Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "このMacからヘルパーを削除します。充電上限とふたを閉じた状態でのスリープ防止は、次に必要になったときに再度パスワードを求めます。";
+"Mac Switch needs your password to remove its helper." = "Mac Switchのヘルパーを削除するにはパスワードが必要です。";
+"The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Mac Switchのヘルパーが「ログイン項目と機能拡張」でオフになっています。そこでMac Switchをオンにしてから、もう一度お試しください。";

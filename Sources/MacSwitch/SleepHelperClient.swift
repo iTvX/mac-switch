@@ -24,24 +24,6 @@ enum ChargeLimitRequestResult: Equatable, Sendable {
     case failure(String)
 }
 
-/// What macOS reports for the helper, reduced to what Mac Switch does about it.
-enum HelperServiceState: Equatable, Sendable {
-    case ready
-    case awaitingApproval
-    case unregistered
-
-    init(_ status: SMAppService.Status) {
-        switch status {
-        case .enabled: self = .ready
-        case .requiresApproval: self = .awaitingApproval
-        // A helper that was never registered is reported as `.notFound`, not `.notRegistered`.
-        // Treating only the latter as unregistered left nothing in Login Items to allow.
-        case .notRegistered, .notFound: self = .unregistered
-        @unknown default: self = .unregistered
-        }
-    }
-}
-
 /// The one privileged helper serves both features; only the wording differs.
 enum HelperFeature: Sendable {
     case keepAwake
@@ -59,10 +41,10 @@ enum HelperFeature: Sendable {
         case .chargeLimit: return "Charge Limit requires the signed Mac Switch app. Install the latest release in Applications."
         }
     }
-    func registrationFailure(_ detail: String) -> String {
+    func installFailure(_ detail: String) -> String {
         switch self {
-        case .keepAwake: return "Could not register Keep Awake access: \(detail)"
-        case .chargeLimit: return "Could not register Charge Limit access: \(detail)"
+        case .keepAwake: return "Could not set up Keep Awake access: \(detail)"
+        case .chargeLimit: return "Could not set up Charge Limit access: \(detail)"
         }
     }
     var identityMessage: String {
@@ -95,7 +77,7 @@ enum HelperFeature: Sendable {
 
 final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unchecked Sendable {
     static let shared = SleepHelperClient()
-    static let approvalMessage = "Keep Awake needs one-time authorization. Open Keep Awake settings, then allow Mac Switch in Login Items & Extensions."
+    static let approvalMessage = "Keep Awake needs one-time authorization. Open Keep Awake settings and choose Authorize."
     static let chargeLimitApprovalMessage = "Charge Limit needs one-time authorization. Open Charge Limit settings and choose Authorize."
     private let queue = DispatchQueue(label: "com.maxyu.macswitch.sleep-client")
     private var connection: NSXPCConnection?
@@ -138,42 +120,90 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
         connection = nil
         connectionGeneration = nil
     }
-    private var service: SMAppService { .daemon(plistName: SleepHelperIdentity.plistName) }
-    var isReady: Bool { HelperServiceState(service.status) == .ready }
+    /// Whether the helper is installed in the system. Cheap: two file checks, no connection.
+    var isReady: Bool { PrivilegedHelperInstaller.isInstalled }
 
-    func authorize(for feature: HelperFeature = .keepAwake) -> String? {
-        queue.sync { prepare(allowRegistration: true, feature: feature) }
+    private var bundledHelper: URL {
+        Bundle.main.bundleURL.appendingPathComponent(SleepHelperIdentity.bundledExecutableRelativePath)
     }
 
-    private func prepare(allowRegistration: Bool, feature: HelperFeature = .keepAwake) -> String? {
+    /// Returns the team only for the signed release app, the one build the helper accepts.
+    private var signedTeam: String? {
+        guard Bundle.main.bundleIdentifier == SleepHelperIdentity.appIdentifier else { return nil }
+        return SleepHelperIdentity.ownTeam()
+    }
+
+    /// Installs the helper behind one administrator password prompt. Blocks until the user
+    /// answers; must not be called while holding up the main thread.
+    func install(for feature: HelperFeature, prompt: String) -> HelperInstallResult {
+        if let serviceValidation {
+            return serviceValidation().map { .failed($0) } ?? .installed
+        }
+        guard let team = signedTeam else { return .failed(feature.unsignedMessage) }
+        let result = PrivilegedHelperInstaller.install(bundledHelper: bundledHelper, team: team, prompt: prompt)
+        queue.sync { discardConnection() }
+        if case .failed(let detail) = result, detail != PrivilegedHelperInstaller.disabledInSettingsMessage {
+            return .failed(feature.installFailure(detail))
+        }
+        return result
+    }
+
+    private func prepare(feature: HelperFeature = .keepAwake) -> String? {
         if let serviceValidation { return serviceValidation() }
-        guard Bundle.main.bundleIdentifier == SleepHelperIdentity.appIdentifier,
-              SleepHelperIdentity.ownTeam() != nil else {
-            return feature.unsignedMessage
-        }
-        if allowRegistration, HelperServiceState(service.status) == .unregistered {
-            // Registering a daemon throws until the user allows it; the status says what happened.
-            var failure: String?
-            do { try service.register() } catch { failure = error.localizedDescription }
-            if HelperServiceState(service.status) == .unregistered {
-                return feature.registrationFailure(failure ?? "macOS did not add the helper to Login Items.")
-            }
-        }
-        guard HelperServiceState(service.status) == .ready else { return feature.approvalMessage }
+        guard signedTeam != nil else { return feature.unsignedMessage }
+        guard isReady else { return feature.approvalMessage }
         return nil
     }
 
     func setDisabled(_ disabled: Bool, until deadline: Date?) -> String? {
         queue.sync {
-            if let error = prepare(allowRegistration: false) { discardConnection(); return error }
+            if let error = prepare() { discardConnection(); return error }
             return request { $0.setLidSleepDisabled(disabled, until: deadline, reply: $1) }
         }
     }
 
     func restoreLegacySetting() -> String? {
         queue.sync {
-            if let error = prepare(allowRegistration: false) { discardConnection(); return error }
+            if let error = prepare() { discardConnection(); return error }
             return request { $0.restoreLegacySleepSetting(reply: $1) }
+        }
+    }
+
+    /// Removes the helper from the system, behind the administrator password: it is a system
+    /// component, so another account on the Mac must not be able to take it away. The macOS
+    /// charge limit itself is left as it is. Nil when removed or when the dialog was closed.
+    func uninstall(prompt: String) -> String? {
+        if let serviceValidation { return serviceValidation() }
+        queue.sync { discardConnection() }
+        return PrivilegedHelperInstaller.uninstall(prompt: prompt)
+    }
+
+    /// After an app update, hands the bundled helper to the installed one, which checks it and
+    /// replaces itself. No password: the installed helper already runs as root.
+    func updateInstalledHelperIfNeeded() {
+        guard serviceValidation == nil, signedTeam != nil, isReady,
+              let installed = FileManager.default.contents(atPath: SleepHelperIdentity.installedExecutablePath),
+              let bundled = FileManager.default.contents(atPath: bundledHelper.path),
+              installed != bundled else { return }
+        let path = bundledHelper.path
+        queue.sync {
+            let result = SleepHelperReply()
+            _ = send(.keepAwake, result: result) { proxy in
+                proxy.updateHelper(fromBundledExecutable: path) { _, error in result.finish(error) }
+            }
+            // The helper restarts into the new build; the next request connects to it.
+            discardConnection()
+        }
+    }
+
+    /// 1.1.21 to 1.1.25 registered the helper through SMAppService, which needed approval in
+    /// System Settings. That registration is removed now that the helper is installed directly.
+    func removeLegacyRegistration() {
+        guard serviceValidation == nil, signedTeam != nil else { return }
+        let legacy = SMAppService.daemon(plistName: SleepHelperIdentity.legacyPlistName)
+        switch legacy.status {
+        case .enabled, .requiresApproval: try? legacy.unregister()
+        default: break
         }
     }
 
@@ -181,7 +211,7 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
         queue.sync {
             // Checked here as well as in the helper, so an out-of-range number never leaves the app.
             guard ChargeLimitPolicy.isValid(percent) else { return .failure(ChargeLimitFailure.invalidLimit.message) }
-            if let error = prepare(allowRegistration: false, feature: .chargeLimit) { return .failure(error) }
+            if let error = prepare(feature: .chargeLimit) { return .failure(error) }
             let result = SleepHelperReply()
             if let error = send(.chargeLimit, result: result, { proxy in
                 proxy.setChargeLimit(percent) { status, error in result.finish(error, status: status) }
@@ -218,7 +248,7 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
                       let requirement = SleepHelperIdentity.requirement(identifier: SleepHelperIdentity.serviceIdentifier, team: team) else {
                     return feature.identityMessage
                 }
-                newConnection = NSXPCConnection(machServiceName: SleepHelperIdentity.serviceIdentifier, options: .privileged)
+                newConnection = NSXPCConnection(machServiceName: SleepHelperIdentity.machServiceName, options: .privileged)
                 newConnection.setCodeSigningRequirement(requirement)
             }
             let generation = UUID()

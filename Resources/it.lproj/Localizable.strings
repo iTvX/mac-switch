@@ -222,7 +222,6 @@
 
 /* Quiet dashboard and one-time Keep Awake access */
 "Checked when used" = "Stato verificato durante l’uso";
-"Authorize Keep Awake once in Login Items. Later changes do not request your password." = "Autorizza una volta negli elementi login. Le modifiche successive non richiedono la password.";
 "Authorize Keep Awake" = "Autorizza mantenimento attivo";
 "Keep Awake access is ready" = "Accesso al mantenimento attivo pronto";
 "Apply to current session" = "Applica alla sessione corrente";
@@ -332,8 +331,6 @@
 "Increase charge limit" = "Aumenta il limite di caricamento";
 "Authorize Charge Limit" = "Autorizza limite di caricamento";
 "Charge Limit access is ready" = "Accesso al limite di caricamento pronto";
-"Authorize Charge Limit once in Login Items. Later changes do not request your password." = "Autorizza il limite di caricamento una volta negli elementi login. Le modifiche successive non richiedono la password.";
-"Allow Mac Switch in Login Items & Extensions to finish authorization." = "Consenti Mac Switch in “Elementi login ed estensioni” per completare l’autorizzazione.";
 "Above the limit, the Mac runs on battery while plugged in until it reaches the limit." = "Sopra il limite, il Mac usa la batteria anche se collegato all’alimentazione, finché non raggiunge il limite.";
 "macOS occasionally charges to full to calibrate the battery, whatever the limit." = "macOS a volte carica completamente per calibrare la batteria, qualunque sia il limite.";
 "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS." = "Disattiva l’interruttore prima di rimuovere Mac Switch. Altrimenti il limite resta in macOS.";
@@ -341,4 +338,11 @@
 "Choose charge limit" = "Scegli il limite di caricamento";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "Usa il pannello delle opzioni Limite di caricamento per scegliere il livello a cui macOS smette di caricare.";
 "Charge Limit options" = "Opzioni del limite di caricamento";
-"Allow Mac Switch in Login Items" = "Consenti Mac Switch in Elementi login";
+"Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again." = "Autorizza il mantenimento attivo una volta con la password del Mac. Le modifiche e gli aggiornamenti successivi non la richiederanno più.";
+"Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again." = "Autorizza il limite di caricamento una volta con la password del Mac. Le modifiche e gli aggiornamenti successivi non la richiederanno più.";
+"Enter your password to finish setup" = "Inserisci la password per completare la configurazione";
+"Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again." = "Mac Switch ha bisogno della tua password una sola volta per installare il suo strumento di supporto. Il limite di caricamento e il mantenimento attivo a coperchio chiuso lo usano; le modifiche e gli aggiornamenti successivi non la richiederanno più.";
+"Remove Helper" = "Rimuovi strumento di supporto";
+"Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "Rimuove lo strumento di supporto da questo Mac. Il limite di caricamento e il mantenimento attivo a coperchio chiuso richiederanno di nuovo la password la prossima volta che servirà.";
+"Mac Switch needs your password to remove its helper." = "Mac Switch ha bisogno della tua password per rimuovere il suo strumento di supporto.";
+"The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "Lo strumento di supporto di Mac Switch è disattivato in Elementi login ed estensioni. Attiva Mac Switch lì, poi riprova.";
