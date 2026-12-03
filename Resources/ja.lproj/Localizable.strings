@@ -353,3 +353,4 @@
 "You can always change or remove the limit in System Settings > Battery > Charging." = "上限は「システム設定 > バッテリー > 充電」でいつでも変更または解除できます。";
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switchはヘルパーをアップデートできませんでした。スリープ防止の設定を開き、「ヘルパーをアップデート」を選択してください。";
 "Update Helper" = "ヘルパーをアップデート";
+"macOS is not applying this limit" = "macOSがこの上限を適用していません";

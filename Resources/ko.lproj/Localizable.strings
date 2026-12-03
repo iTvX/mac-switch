@@ -353,3 +353,4 @@
 "You can always change or remove the limit in System Settings > Battery > Charging." = "시스템 설정 > 배터리 > 충전에서 언제든지 한도를 변경하거나 제거할 수 있습니다.";
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch가 도우미를 업데이트하지 못했습니다. 잠자기 방지 설정을 열고 도우미 업데이트를 선택하세요.";
 "Update Helper" = "도우미 업데이트";
+"macOS is not applying this limit" = "macOS가 이 한도를 적용하지 않고 있음";

@@ -1,19 +1,34 @@
 import CPowerUI
 import Foundation
 
+/// The calls made on the private client, so the wrapper below can be exercised without it.
+protocol ChargeLimitClientCalling {
+    func isChargeLimitSupported() -> Bool
+    func readLimit(_ limit: UnsafeMutablePointer<Int>, enabled: UnsafeMutablePointer<ObjCBool>) throws
+    func enableLimit() throws
+    func disableLimit() throws
+    func optimizedChargingState() -> Int
+}
+
+extension MSChargeLimitClient: ChargeLimitClientCalling {}
+
 /// PowerUIAgent, reached through the same client System Settings uses.
 /// Calls are synchronous XPC and can stall right after boot, so each one runs on a
 /// private queue and is abandoned after a timeout instead of blocking the caller.
 public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.maxyu.macswitch.powerui")
     private let lock = NSLock()
-    private let clientName: String
+    private let makeClient: @Sendable () -> (any ChargeLimitClientCalling)?
     private let timeout: TimeInterval
-    private var client: MSChargeLimitClient?
+    private var client: (any ChargeLimitClientCalling)?
     private var outstanding = 0
 
-    public init(clientName: String = "MacSwitch", timeout: TimeInterval = 5) {
-        self.clientName = clientName
+    public convenience init(clientName: String = "MacSwitch", timeout: TimeInterval = 5) {
+        self.init(timeout: timeout) { MSChargeLimitClient(named: clientName) }
+    }
+
+    init(timeout: TimeInterval, makeClient: @escaping @Sendable () -> (any ChargeLimitClientCalling)?) {
+        self.makeClient = makeClient
         self.timeout = timeout
     }
 
@@ -28,7 +43,13 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
         case timedOut
     }
 
-    private func ask<T: Sendable>(_ body: @escaping @Sendable (MSChargeLimitClient) -> T) -> Answer<T> {
+    /// `failed` marks an answer that came from a call the agent rejected or did not take. The
+    /// client is then dropped, so the next call opens a fresh connection instead of reusing one
+    /// that may have died with a restarted agent.
+    private func ask<T: Sendable>(
+        failed: @escaping @Sendable (T) -> Bool = { _ in false },
+        _ body: @escaping @Sendable (any ChargeLimitClientCalling) -> T
+    ) -> Answer<T> {
         let result = AgentResult<Answer<T>>()
         lock.withLock { outstanding += 1 }
         queue.async { [self] in
@@ -36,16 +57,24 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
             // The caller already gave up on this call, which was still waiting behind a stalled
             // one. Running it now would change the limit after the request was reported failed.
             guard !result.isAbandoned else { return }
-            // Created once and kept: the client owns the XPC connection to the agent.
-            if client == nil { client = MSChargeLimitClient(named: clientName) }
-            let answer: Answer<T> = client.map { .value(body($0)) } ?? .noClient
-            result.finish(answer)
+            // Created once and kept while it works: the client owns the XPC connection to the agent.
+            if client == nil { client = makeClient() }
+            guard let client else {
+                result.finish(.noClient)
+                return
+            }
+            let value = body(client)
+            if failed(value) { self.client = nil }
+            result.finish(.value(value))
         }
         return result.wait(timeout: timeout) ?? .timedOut
     }
 
-    private func perform<T: Sendable>(_ body: @escaping @Sendable (MSChargeLimitClient) -> T) -> T? {
-        if case .value(let value) = ask(body) { return value }
+    private func perform<T: Sendable>(
+        failed: @escaping @Sendable (T) -> Bool,
+        _ body: @escaping @Sendable (any ChargeLimitClientCalling) -> T
+    ) -> T? {
+        if case .value(let value) = ask(failed: failed, body) { return value }
         return nil
     }
 
@@ -55,7 +84,9 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
 
     /// nil when macOS did not answer in time, which is not the same as "unsupported".
     public func supportState() -> Bool? {
-        switch ask({ $0.isChargeLimitSupported() }) {
+        // The call has no way to report an error, so a dead connection also answers "no".
+        // A fresh client next time lets a real "yes" come back after the agent restarts.
+        switch ask(failed: { !$0 }, { $0.isChargeLimitSupported() }) {
         case .value(let supported): return supported
         case .noClient: return false
         case .timedOut: return nil
@@ -63,7 +94,7 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
     }
 
     public func limitState() throws -> ChargeAgentState {
-        let state = perform { client -> ChargeAgentState? in
+        let state = perform(failed: { $0 == nil }) { client -> ChargeAgentState? in
             var limit = 0
             var enabled = ObjCBool(false)
             guard (try? client.readLimit(&limit, enabled: &enabled)) != nil else { return nil }
@@ -74,16 +105,16 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
     }
 
     public func enable() throws {
-        guard perform({ (try? $0.enableLimit()) != nil }) == true else { throw ChargeLimitFailure.notEnabled }
+        guard perform(failed: { !$0 }, { (try? $0.enableLimit()) != nil }) == true else { throw ChargeLimitFailure.notEnabled }
     }
 
     public func disable() throws {
-        guard perform({ (try? $0.disableLimit()) != nil }) == true else { throw ChargeLimitFailure.notDisabled }
+        guard perform(failed: { !$0 }, { (try? $0.disableLimit()) != nil }) == true else { throw ChargeLimitFailure.notDisabled }
     }
 
     /// true when Optimized Battery Charging is on, nil when macOS does not say.
     public func isOptimizedChargingEnabled() -> Bool? {
-        switch perform({ $0.optimizedChargingState() }) {
+        switch perform(failed: { _ in false }, { $0.optimizedChargingState() }) {
         case 1: return true
         case 0: return false
         default: return nil

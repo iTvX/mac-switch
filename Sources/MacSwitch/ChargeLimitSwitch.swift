@@ -66,13 +66,38 @@ enum ChargeLimitStatus {
     static let optimizedChargingPause = "Paused by Optimized Battery Charging"
     /// The agent says the limit is off, yet powerd still enforces one.
     static let leftoverWarning = "Still enforced by macOS"
+    /// The limit is on, yet powerd has not been enforcing it for longer than adoption ever takes.
+    static let notAppliedWarning = "macOS is not applying this limit"
+    /// macOS registers a target within seconds, or a couple of minutes while charging.
+    static let notAppliedDelay: TimeInterval = 600
     static let uncheckedSystemWarning = "Not checked on this macOS"
     static let releaseOnlyExplanation = "Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging."
 
     static func percent(_ level: Int) -> String { "\(level)%" }
 
-    /// The system's setting is the source of truth: this only describes it.
-    static func snapshot(for reading: ChargeLimitReading) -> SwitchSnapshot {
+    /// Whether powerd enforces the limit the agent reports, as far as this reading can tell.
+    enum Confirmation: Equatable, Sendable {
+        /// On wall power with the limit on, and powerd does not enforce that target.
+        case waiting(limit: Int)
+        /// Enforced, or a state where no enforcement is expected: off, on battery, calibrating.
+        case settled
+        /// Something could not be read; this says nothing either way.
+        case unknown
+    }
+
+    static func confirmation(of reading: ChargeLimitReading) -> Confirmation {
+        if reading.isSupported == false { return .settled }
+        // Known to be on battery: powerd enforces nothing there, whatever else could be read.
+        if let battery = reading.battery, !battery.isOnExternalPower { return .settled }
+        guard let agent = reading.agent, reading.battery != nil else { return .unknown }
+        guard agent.enabled, !reading.isChargingToFull else { return .settled }
+        guard let registration = reading.registration else { return .unknown }
+        return registration.confirmedManualLimit == agent.limit ? .settled : .waiting(limit: agent.limit)
+    }
+
+    /// The system's setting is the source of truth: this only describes it. `unconfirmedFor`
+    /// is how long powerd has gone without enforcing the limit that is switched on.
+    static func snapshot(for reading: ChargeLimitReading, unconfirmedFor waited: TimeInterval = 0) -> SwitchSnapshot {
         if reading.isSupported == false {
             return SwitchSnapshot(isOn: false, isAvailable: false, subtitle: nil, warning: unsupportedMessage)
         }
@@ -92,17 +117,24 @@ enum ChargeLimitStatus {
         let level = percent(limit)
         var snapshot = SwitchSnapshot(isOn: true, isAvailable: true, subtitle: "Limited to \(level)", warning: nil, level: limit)
         guard let battery = reading.battery, battery.isOnExternalPower else { return snapshot }
-        if reading.isChargingToFull || (battery.isCharging && battery.percent > limit + 1) {
+        // powerd's own signal that it is overriding every limit, as it does to calibrate the gauge.
+        if reading.isChargingToFull {
             snapshot.subtitle = chargingToFull
             return snapshot
         }
         // On battery powerd withdraws the registration, so it is only read on wall power.
         guard let registration = reading.registration else { return snapshot }
         guard registration.confirmedManualLimit == limit else {
+            // Checked before anything is said about charging: a battery charging past a limit
+            // powerd does not enforce is not calibrating, it is simply not limited.
             snapshot.subtitle = "Waiting for macOS to apply \(level)"
+            if waited >= notAppliedDelay { snapshot.warning = notAppliedWarning }
             return snapshot
         }
-        if battery.isCharging {
+        if battery.isCharging, battery.percent > limit + 1 {
+            // Enforced, yet charging past it: macOS is overriding the limit.
+            snapshot.subtitle = chargingToFull
+        } else if battery.isCharging {
             snapshot.subtitle = "Charging to \(level)"
         } else if battery.percent > limit {
             snapshot.subtitle = "Draining to \(level)"
@@ -118,6 +150,8 @@ enum ChargeLimitStatus {
 extension ChargeLimitStatus {
     /// On a macOS where setting a limit has not been checked: a limit that is on can be turned
     /// off, and nothing else is offered.
+    /// Enforcement is not judged here: on a macOS that has not been checked, powerd's output
+    /// may no longer mean what it did.
     static func releaseOnlySnapshot(for reading: ChargeLimitReading) -> SwitchSnapshot {
         var snapshot = snapshot(for: reading)
         guard snapshot.isOn else {
@@ -162,16 +196,43 @@ final class ChargeLimitSwitch: @unchecked Sendable {
     private let reader: any ChargeLimitStateReading
     private let requester: any ChargeLimitRequesting
     private let mode: ChargeLimitSupport.Mode
+    private let now: @Sendable () -> TimeInterval
     private var tokens: [Int32] = []
+    private let confirmationLock = NSLock()
+    /// The limit powerd is not enforcing, and since when that has been seen.
+    private var unconfirmed: (limit: Int, since: TimeInterval)?
 
     init(
         reader: any ChargeLimitStateReading = SystemChargeLimitStateReader(),
         requester: any ChargeLimitRequesting = SleepHelperClient.shared,
-        mode: ChargeLimitSupport.Mode = ChargeLimitSupport.modeOnThisMac
+        mode: ChargeLimitSupport.Mode = ChargeLimitSupport.modeOnThisMac,
+        // Time awake, not wall-clock time: hours asleep are not hours of macOS failing to act.
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.reader = reader
         self.requester = requester
         self.mode = mode
+        self.now = now
+    }
+
+    /// How long this limit has gone unenforced, in time awake. The clock restarts when the limit
+    /// changes or power is connected or removed, and stops when powerd enforces the limit or
+    /// enforcement is not expected. An unreadable state leaves it running, so one failed read
+    /// does not hide a limit that is not in force.
+    private func unconfirmedDuration(for reading: ChargeLimitReading) -> TimeInterval {
+        confirmationLock.withLock {
+            switch ChargeLimitStatus.confirmation(of: reading) {
+            case .waiting(let limit):
+                let current = now()
+                if unconfirmed?.limit != limit { unconfirmed = (limit, current) }
+                return max(0, current - (unconfirmed?.since ?? current))
+            case .settled:
+                unconfirmed = nil
+                return 0
+            case .unknown:
+                return 0
+            }
+        }
     }
 
     deinit { tokens.forEach { _ = MSNotifyCancel($0) } }
@@ -180,12 +241,12 @@ final class ChargeLimitSwitch: @unchecked Sendable {
     var acceptsLevels: Bool { mode == .full }
 
     func snapshot() -> SwitchSnapshot {
-        switch mode {
-        case .full: return ChargeLimitStatus.snapshot(for: reader.read())
-        case .releaseOnly: return ChargeLimitStatus.releaseOnlySnapshot(for: reader.read())
-        case .unavailable:
+        guard mode != .unavailable else {
             return SwitchSnapshot(isOn: false, isAvailable: false, subtitle: nil, warning: ChargeLimitFailure.unsupported.message)
         }
+        let reading = reader.read()
+        guard mode == .full else { return ChargeLimitStatus.releaseOnlySnapshot(for: reading) }
+        return ChargeLimitStatus.snapshot(for: reading, unconfirmedFor: unconfirmedDuration(for: reading))
     }
 
     /// A level sets the limit; nil releases it. The helper validates the number again.
@@ -204,11 +265,22 @@ final class ChargeLimitSwitch: @unchecked Sendable {
     /// macOS registers and withdraws the limit as power is connected and removed.
     func observeChanges(_ handler: @escaping @Sendable () -> Void) {
         guard mode != .unavailable, tokens.isEmpty else { return }
-        for name in ["com.apple.system.powersources.source", SystemChargeLimitStateReader.chargingToFullNotification] {
+        let powerSource = "com.apple.system.powersources.source"
+        for name in [powerSource, SystemChargeLimitStateReader.chargingToFullNotification] {
             var token: Int32 = 0
-            if MSNotifyRegisterDispatch(name, &token, .global(qos: .utility), { _ in handler() }) == 0 {
+            let restartsClock = name == powerSource
+            if MSNotifyRegisterDispatch(name, &token, .global(qos: .utility), { [weak self] _ in
+                if restartsClock { self?.powerSourceChanged() }
+                handler()
+            }) == 0 {
                 tokens.append(token)
             }
         }
+    }
+
+    /// Power was connected or removed. macOS registers the limit afresh after that, so the wait
+    /// is counted from here rather than from something seen before the change.
+    func powerSourceChanged() {
+        confirmationLock.withLock { unconfirmed = nil }
     }
 }

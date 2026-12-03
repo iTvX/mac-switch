@@ -60,7 +60,7 @@ Changing the limit uses the same bundled signed helper as Keep Awake. The first 
 What to expect with a limit in place:
 
 - When the battery is above the limit, the Mac runs on battery while plugged in until it reaches the limit. The row shows **Draining to 60%**, then **Holding at 60%**.
-- macOS applies a new level on its own schedule: usually within seconds, but while charging it can take a couple of minutes. The row shows **Waiting for macOS to apply 60%** until macOS confirms it.
+- macOS applies a new level on its own schedule: usually within seconds, but while charging it can take a couple of minutes. The row shows **Waiting for macOS to apply 60%** until macOS confirms it. If macOS has still not applied it after ten minutes awake on wall power, the row says **macOS is not applying this limit**: the limit is switched on but not in force, which is what a macOS update that stopped honoring it would look like. Turn the switch off and on again, or set the limit in System Settings.
 - macOS occasionally charges to full to calibrate the battery gauge, whatever the limit, Apple's own 80% included. Reports put this anywhere from every few days to every few weeks. Nothing can prevent it; the row shows **macOS is charging to full** while it happens, and the Mac then drains back to the limit, which uses that share of a charge cycle each time.
 - Optimized Battery Charging can stay on. With a limit above 80% it may pause at 80% for a while first.
 - System Settings may show 0% while the limit is below 80%. Moving its slider sets a limit of 80% or more again.

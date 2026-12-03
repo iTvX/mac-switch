@@ -353,3 +353,4 @@
 "You can always change or remove the limit in System Settings > Battery > Charging." = "你随时可以在“系统设置 > 电池 > 充电”中更改或移除上限。";
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch 无法更新辅助程序。请打开保持唤醒设置并选择“更新辅助程序”。";
 "Update Helper" = "更新辅助程序";
+"macOS is not applying this limit" = "macOS 没有执行这个上限";
