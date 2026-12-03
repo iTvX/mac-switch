@@ -341,3 +341,4 @@
 "Choose charge limit" = "Escolher limite de carga";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "Use o painel de opções do Limite de Carga para escolher o nível em que o macOS para de carregar.";
 "Charge Limit options" = "Opções do limite de carga";
+"Allow Mac Switch in Login Items" = "Permita o Mac Switch nos Itens de Início";

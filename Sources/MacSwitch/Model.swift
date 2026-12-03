@@ -782,6 +782,14 @@ final class SwitchStore: ObservableObject {
     private var chargeLimitApplyWorkItem: DispatchWorkItem?
     private var chargeLimitEditPending = false
     private var chargeLimitAdoptionHold = Date.distantPast
+    /// The helper is registered and waiting to be allowed in System Settings.
+    @Published private(set) var chargeLimitAuthorizationPending = false
+    /// What to do once it is allowed: a level to set, or nil to release the limit.
+    private var chargeLimitRequestAwaitingAuthorization: Int??
+    private var chargeLimitAuthorizationGeneration = 0
+    static let chargeLimitAuthorizationPrompt = "Allow Mac Switch in Login Items"
+    static let chargeLimitAuthorizationPollInterval: TimeInterval = 2
+    static let chargeLimitAuthorizationPollLimit = 150
     private var chargeLimitFollowUpGeneration = 0
 
     @Published private(set) var keepAwakeDuration: KeepAwakeDuration
@@ -1117,6 +1125,71 @@ final class SwitchStore: ObservableObject {
         }
         set(.chargeLimit, enabled: true)
         if !actionsInProgress.contains(.chargeLimit) { chargeLimitEditPending = false }
+    }
+
+    /// Registers the helper, opens Login Items, and waits for the user to allow it. The request
+    /// that started this is then sent without another click.
+    private func beginChargeLimitAuthorization(thenApplying level: Int?) {
+        chargeLimitRequestAwaitingAuthorization = .some(level)
+        chargeLimitAuthorizationPending = true
+        chargeLimitAuthorizationGeneration += 1
+        let generation = chargeLimitAuthorizationGeneration
+        refreshChargeLimitAuthorizationPrompt()
+        let controller = self.controller
+        actionQueue(for: .chargeLimit).async { [weak self] in
+            let error = controller.beginChargeLimitAuthorization()
+            DispatchQueue.main.async {
+                guard let self, self.chargeLimitAuthorizationGeneration == generation else { return }
+                if let error {
+                    self.endChargeLimitAuthorization()
+                    self.lastError = error
+                    return
+                }
+                self.pollChargeLimitAuthorization(generation: generation, remaining: Self.chargeLimitAuthorizationPollLimit)
+            }
+        }
+    }
+
+    private func pollChargeLimitAuthorization(generation: Int, remaining: Int) {
+        guard chargeLimitAuthorizationGeneration == generation, chargeLimitAuthorizationPending else { return }
+        let controller = self.controller
+        actionQueue(for: .chargeLimit).async { [weak self] in
+            let allowed = controller.canChangeChargeLimit
+            DispatchQueue.main.async {
+                guard let self, self.chargeLimitAuthorizationGeneration == generation,
+                      self.chargeLimitAuthorizationPending else { return }
+                if allowed {
+                    let request = self.chargeLimitRequestAwaitingAuthorization
+                    self.endChargeLimitAuthorization()
+                    if let request { self.set(.chargeLimit, enabled: request != nil) }
+                } else if remaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.chargeLimitAuthorizationPollInterval) { [weak self] in
+                        self?.pollChargeLimitAuthorization(generation: generation, remaining: remaining - 1)
+                    }
+                } else {
+                    // Stop waiting; the next click on the switch starts over.
+                    self.endChargeLimitAuthorization()
+                }
+            }
+        }
+    }
+
+    private func endChargeLimitAuthorization() {
+        guard chargeLimitAuthorizationPending || chargeLimitRequestAwaitingAuthorization != nil else { return }
+        chargeLimitAuthorizationGeneration += 1
+        chargeLimitAuthorizationPending = false
+        chargeLimitRequestAwaitingAuthorization = nil
+        refreshChargeLimitAuthorizationPrompt()
+    }
+
+    private func refreshChargeLimitAuthorizationPrompt() {
+        guard var snapshot = snapshots[.chargeLimit] else { return }
+        if chargeLimitAuthorizationPending {
+            snapshot.warning = Self.chargeLimitAuthorizationPrompt
+        } else if snapshot.warning == Self.chargeLimitAuthorizationPrompt {
+            snapshot.warning = nil
+        }
+        snapshots[.chargeLimit] = snapshot
     }
 
     /// The system setting is the source of truth. A limit set in System Settings, or by
@@ -2241,6 +2314,15 @@ final class SwitchStore: ObservableObject {
         if kind == .chargeLimit {
             if enabled, result.error == nil { chargeLimitAdoptionHold = Date().addingTimeInterval(10) }
             chargeLimitEditPending = false
+            if result.needsAuthorization {
+                // Not an error: the first use starts the one-time approval and finishes by itself.
+                snapshots[kind] = decoratedSnapshot(result.snapshot, for: kind)
+                clearLastErrorIfOwned(by: kind, failureTitle: Self.operationFailureTitle(for: kind, enabled: enabled))
+                beginChargeLimitAuthorization(thenApplying: enabled ? chargeLimitLevel : nil)
+                completePendingHideAfterDeactivation(for: kind, enabled: enabled, error: result.error)
+                return
+            }
+            endChargeLimitAuthorization()
         }
         if result.error == nil, kind == .doNotDisturb {
             updateDoNotDisturbExpiration(enabled: enabled)
@@ -3027,6 +3109,11 @@ final class SwitchStore: ObservableObject {
     private func decoratedSnapshot(_ snapshot: SwitchSnapshot, for kind: SwitchKind) -> SwitchSnapshot {
         if kind == .doNotDisturb {
             return decoratedDoNotDisturbSnapshot(snapshot)
+        }
+        if kind == .chargeLimit, chargeLimitAuthorizationPending, snapshot.warning == nil {
+            var updated = snapshot
+            updated.warning = Self.chargeLimitAuthorizationPrompt
+            return updated
         }
         guard kind == .darkMode else { return snapshot }
         var updated = snapshot

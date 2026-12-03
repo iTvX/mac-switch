@@ -53,7 +53,7 @@ Night Shift follows the macOS model: like Control Center, the dashboard switch m
 
 Charge Limit controls the charge limit that macOS itself enforces, the one under System Settings > Battery > Charging. System Settings offers 80% to 100%; Mac Switch can set any level from 50% to 99%. Open the level button beside Charge Limit in the menu bar (or right-click the row) to step the level by 1% or pick 50%, 60%, 70%, 80% or 90%; choosing a level applies it. Turning the switch off removes the limit and the Mac charges to 100%. The switch always shows the system's setting: a limit changed in System Settings appears here, and Mac Switch does not write its own value back.
 
-Changing the limit uses the same bundled signed helper as Keep Awake. Choose **Authorize Charge Limit** in Customize > Charge Limit and approve it once in System Settings > General > Login Items & Extensions; if you already authorized Keep Awake there is nothing more to do. Later changes do not prompt for a password. The helper only passes the level to macOS: it does not write to the SMC, cut adapter power, or restart system services.
+Changing the limit uses the same bundled signed helper as Keep Awake. The first time you turn the switch on or pick a level, Mac Switch opens System Settings > General > Login Items & Extensions: turn on Mac Switch there, and the level you chose is applied without another click. If you already authorized Keep Awake there is nothing to do. Later changes do not prompt for a password. The helper only passes the level to macOS: it does not write to the SMC, cut adapter power, or restart system services.
 
 What to expect with a limit in place:
 
