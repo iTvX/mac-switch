@@ -288,9 +288,18 @@ protocol SystemSwitchControlling: AnyObject, Sendable {
     func restoreDevice(_ point: DeviceModeRestorePoint, kind: SwitchKind, duration: KeepAwakeDuration) -> SwitchOperationResult
     func holdNightShift(_ enabled: Bool, keepAwakeDuration: KeepAwakeDuration) -> SwitchOperationResult
     func restoreNightShift(_ point: NightShiftRestorePoint, keepAwakeDuration: KeepAwakeDuration) -> SwitchOperationResult
+    /// A level sets the macOS charge limit; nil releases it.
+    func setChargeLimit(_ level: Int?) -> SwitchOperationResult
+    /// Whether the privileged helper that changes the charge limit has been allowed.
+    var canChangeChargeLimit: Bool { get }
 }
 
 extension SystemSwitchControlling {
+    func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
+        set(.chargeLimit, enabled: level != nil, keepAwakeDuration: .indefinitely)
+    }
+    var canChangeChargeLimit: Bool { true }
+
     func captureDeviceRestorePoint(for kind: SwitchKind) -> DeviceModeRestorePoint? { nil }
     func setDevice(_ point: DeviceModeRestorePoint, kind: SwitchKind, enabled: Bool, duration: KeepAwakeDuration) -> SwitchOperationResult {
         .init(snapshot: snapshot(for: kind, keepAwakeDuration: duration), error: "Could not verify the original device for this Mode.")
@@ -350,6 +359,7 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
     private let hideDock = HideDockSwitch()
     private let lowPowerMode = LowPowerModeSwitch()
     private let energyMode = EnergyModeSwitch()
+    private let chargeLimit = ChargeLimitSwitch()
     private lazy var screenCleaner: ScreenCleaner = {
         MainActor.assumeIsolated {
             let cleaner = ScreenCleaner()
@@ -371,6 +381,9 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
         }
         handoff.observeStatusChanges { [weak self] in
             self?.onExternalChange?(.handoff)
+        }
+        chargeLimit.observeChanges { [weak self] in
+            self?.onExternalChange?(.chargeLimit)
         }
     }
 
@@ -440,6 +453,8 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
             return lowPowerMode.snapshot()
         case .energyMode:
             return energyMode.snapshot()
+        case .chargeLimit:
+            return chargeLimit.snapshot()
         }
     }
 
@@ -522,8 +537,17 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
         case .energyMode:
             let error = energyMode.setEnabled(enabled)
             return SwitchOperationResult(snapshot: snapshot(for: kind, keepAwakeDuration: keepAwakeDuration), error: error)
+        case .chargeLimit:
+            return setChargeLimit(enabled ? ChargeLimitPreferences.storedLevel() : nil)
         }
     }
+
+    func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
+        let error = chargeLimit.setLimit(level)
+        return SwitchOperationResult(snapshot: chargeLimit.snapshot(), error: error)
+    }
+
+    var canChangeChargeLimit: Bool { SleepHelperClient.shared.isReady }
 
     func setKeepAwake(enabled: Bool, duration: TimeInterval?, defaultDuration: KeepAwakeDuration) -> SwitchOperationResult {
         let error = keepAwake.setEnabled(enabled, duration: duration)

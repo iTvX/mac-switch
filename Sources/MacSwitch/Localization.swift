@@ -187,7 +187,13 @@ enum L10n {
         "On until tomorrow %@",
         "Off until tomorrow %@",
         "On until %@",
-        "Off until %@"
+        "Off until %@",
+        // Charge Limit subtitles embed the limit, such as "Holding at 60%".
+        "Waiting for macOS to apply %@",
+        "Charging to %@",
+        "Draining to %@",
+        "Holding at %@",
+        "Limited to %@"
     ]
 
     static func runtimeTemplateMatch(for key: String) -> (template: String, argument: String)? {
@@ -815,7 +821,8 @@ enum L10n {
             .screenClean: "屏幕清洁", .lockKeyboard: "锁定键盘", .lockScreen: "锁定屏幕",
             .xcodeClean: "清理 Xcode 缓存", .emptyTrash: "清空废纸篓", .ejectDisk: "推出磁盘",
             .emptyPasteboard: "清空剪贴板", .hideWindows: "隐藏窗口", .hideDock: "隐藏 Dock",
-            .lowPowerMode: "低电量模式", .energyMode: "能耗模式"
+            .lowPowerMode: "低电量模式", .energyMode: "能耗模式",
+            .chargeLimit: "充电上限"
         ],
         .traditionalChinese: [
             .stageManager: "幕前調度", .hideWidgets: "隱藏小工具", .muteMicrophone: "麥克風靜音",
@@ -827,7 +834,8 @@ enum L10n {
             .screenClean: "螢幕清潔", .lockKeyboard: "鎖定鍵盤", .lockScreen: "鎖定螢幕",
             .xcodeClean: "清理 Xcode 快取", .emptyTrash: "清空垃圾桶", .ejectDisk: "退出磁碟",
             .emptyPasteboard: "清空剪貼板", .hideWindows: "隱藏視窗", .hideDock: "隱藏 Dock",
-            .lowPowerMode: "低耗電模式", .energyMode: "能源模式"
+            .lowPowerMode: "低耗電模式", .energyMode: "能源模式",
+            .chargeLimit: "充電上限"
         ],
         .spanish: [
             .stageManager: "Organizador visual", .hideWidgets: "Ocultar widgets", .muteMicrophone: "Silenciar micrófono",
@@ -839,7 +847,8 @@ enum L10n {
             .screenClean: "Limpieza de pantalla", .lockKeyboard: "Bloquear teclado", .lockScreen: "Bloquear pantalla",
             .xcodeClean: "Limpiar caché de Xcode", .emptyTrash: "Vaciar papelera", .ejectDisk: "Expulsar disco",
             .emptyPasteboard: "Vaciar portapapeles", .hideWindows: "Ocultar ventanas", .hideDock: "Ocultar Dock",
-            .lowPowerMode: "Modo de bajo consumo", .energyMode: "Modo de energía"
+            .lowPowerMode: "Modo de bajo consumo", .energyMode: "Modo de energía",
+            .chargeLimit: "Límite de carga"
         ],
         .japanese: [
             .stageManager: "ステージマネージャ", .hideWidgets: "ウィジェットを隠す", .muteMicrophone: "マイクをミュート",
@@ -851,7 +860,8 @@ enum L10n {
             .screenClean: "画面クリーニング", .lockKeyboard: "キーボードロック", .lockScreen: "画面をロック",
             .xcodeClean: "Xcode キャッシュ削除", .emptyTrash: "ゴミ箱を空にする", .ejectDisk: "ディスクを取り出す",
             .emptyPasteboard: "ペーストボードを消去", .hideWindows: "ウインドウを隠す", .hideDock: "Dock を隠す",
-            .lowPowerMode: "低電力モード", .energyMode: "エネルギーモード"
+            .lowPowerMode: "低電力モード", .energyMode: "エネルギーモード",
+            .chargeLimit: "充電上限"
         ],
         .korean: [
             .stageManager: "스테이지 매니저", .hideWidgets: "위젯 숨기기", .muteMicrophone: "마이크 음소거",
@@ -863,7 +873,8 @@ enum L10n {
             .screenClean: "화면 청소", .lockKeyboard: "키보드 잠금", .lockScreen: "화면 잠금",
             .xcodeClean: "Xcode 캐시 정리", .emptyTrash: "휴지통 비우기", .ejectDisk: "디스크 추출",
             .emptyPasteboard: "클립보드 비우기", .hideWindows: "윈도우 숨기기", .hideDock: "Dock 숨기기",
-            .lowPowerMode: "저전력 모드", .energyMode: "에너지 모드"
+            .lowPowerMode: "저전력 모드", .energyMode: "에너지 모드",
+            .chargeLimit: "충전 한도"
         ],
         .german: [
             .stageManager: "Stage Manager", .hideWidgets: "Widgets ausblenden", .muteMicrophone: "Mikrofon stummschalten",
@@ -875,7 +886,8 @@ enum L10n {
             .screenClean: "Bildschirmreinigung", .lockKeyboard: "Tastatur sperren", .lockScreen: "Bildschirm sperren",
             .xcodeClean: "Xcode-Cache bereinigen", .emptyTrash: "Papierkorb leeren", .ejectDisk: "Medium auswerfen",
             .emptyPasteboard: "Zwischenablage leeren", .hideWindows: "Fenster ausblenden", .hideDock: "Dock ausblenden",
-            .lowPowerMode: "Stromsparmodus", .energyMode: "Energiemodus"
+            .lowPowerMode: "Stromsparmodus", .energyMode: "Energiemodus",
+            .chargeLimit: "Ladelimit"
         ],
         .french: [
             .stageManager: "Stage Manager", .hideWidgets: "Masquer les widgets", .muteMicrophone: "Couper le micro",
@@ -887,7 +899,8 @@ enum L10n {
             .screenClean: "Nettoyage de l’écran", .lockKeyboard: "Verrouiller le clavier", .lockScreen: "Verrouiller l’écran",
             .xcodeClean: "Nettoyer le cache Xcode", .emptyTrash: "Vider la corbeille", .ejectDisk: "Éjecter le disque",
             .emptyPasteboard: "Vider le presse-papiers", .hideWindows: "Masquer les fenêtres", .hideDock: "Masquer le Dock",
-            .lowPowerMode: "Mode économie d’énergie", .energyMode: "Mode énergie"
+            .lowPowerMode: "Mode économie d’énergie", .energyMode: "Mode énergie",
+            .chargeLimit: "Limite de recharge"
         ],
         .italian: [
             .stageManager: "Stage Manager", .hideWidgets: "Nascondi widget", .muteMicrophone: "Disattiva microfono",
@@ -899,7 +912,8 @@ enum L10n {
             .screenClean: "Pulizia schermo", .lockKeyboard: "Blocca tastiera", .lockScreen: "Blocca schermo",
             .xcodeClean: "Pulisci cache Xcode", .emptyTrash: "Svuota cestino", .ejectDisk: "Espelli disco",
             .emptyPasteboard: "Svuota appunti", .hideWindows: "Nascondi finestre", .hideDock: "Nascondi Dock",
-            .lowPowerMode: "Risparmio energetico", .energyMode: "Modalità energia"
+            .lowPowerMode: "Risparmio energetico", .energyMode: "Modalità energia",
+            .chargeLimit: "Limite di caricamento"
         ],
         .portuguese: [
             .stageManager: "Organizador Visual", .hideWidgets: "Ocultar widgets", .muteMicrophone: "Silenciar microfone",
@@ -911,7 +925,8 @@ enum L10n {
             .screenClean: "Limpeza de tela", .lockKeyboard: "Bloquear teclado", .lockScreen: "Bloquear tela",
             .xcodeClean: "Limpar cache do Xcode", .emptyTrash: "Esvaziar lixo", .ejectDisk: "Ejetar disco",
             .emptyPasteboard: "Limpar área de transferência", .hideWindows: "Ocultar janelas", .hideDock: "Ocultar Dock",
-            .lowPowerMode: "Modo Pouca Energia", .energyMode: "Modo de energia"
+            .lowPowerMode: "Modo Pouca Energia", .energyMode: "Modo de energia",
+            .chargeLimit: "Limite de Carga"
         ]
     ]
 

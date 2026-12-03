@@ -1,0 +1,656 @@
+import Foundation
+import Security
+import XCTest
+import SleepHelperCore
+@testable import MacSwitch
+
+final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
+    // MARK: Policy
+
+    func testOnlyFiftyThroughNinetyNineAndReleaseAreAccepted() {
+        for percent in [50, 51, 73, 80, 99, 100] { XCTAssertTrue(ChargeLimitPolicy.isValid(percent), "\(percent)") }
+        for percent in [-1, 0, 1, 30, 49, 101, 255, Int.max, Int.min] { XCTAssertFalse(ChargeLimitPolicy.isValid(percent), "\(percent)") }
+        XCTAssertEqual(ChargeLimitPolicy.clamped(12), 50)
+        XCTAssertEqual(ChargeLimitPolicy.clamped(100), 99)
+        XCTAssertEqual(ChargeLimitPolicy.clamped(67), 67)
+    }
+
+    func testSwitchIsOfferedOnlyOnAppleSiliconNotebooksRunningTheCheckedSystem() {
+        XCTAssertTrue(ChargeLimitPolicy.isSupportedSystem(majorVersion: 27, isAppleSilicon: true, hasInternalBattery: true))
+        XCTAssertFalse(ChargeLimitPolicy.isSupportedSystem(majorVersion: 26, isAppleSilicon: true, hasInternalBattery: true))
+        XCTAssertFalse(ChargeLimitPolicy.isSupportedSystem(majorVersion: 28, isAppleSilicon: true, hasInternalBattery: true))
+        XCTAssertFalse(ChargeLimitPolicy.isSupportedSystem(majorVersion: 27, isAppleSilicon: false, hasInternalBattery: true))
+        XCTAssertFalse(ChargeLimitPolicy.isSupportedSystem(majorVersion: 27, isAppleSilicon: true, hasInternalBattery: false))
+    }
+
+    // MARK: Registration
+
+    func testParsesTheLimitsPowerdReports() throws {
+        // Captured from `pmset -g battlimit` on macOS 27.2.1.
+        let output = """
+        Battery level limits:
+        (
+                {
+                Terminated = 0;
+                chargeSocLimitDrain = 1;
+                chargeSocLimitIsEOC = 1;
+                chargeSocLimitNoChargeToFull = 0;
+                chargeSocLimitOwner = 468;
+                chargeSocLimitReason = manualChargeLimit;
+                chargeSocLimitSoc = 80;
+            },
+                {
+                Terminated = 0;
+                chargeSocLimitDrain = 1;
+                chargeSocLimitIsEOC = 1;
+                chargeSocLimitNoChargeToFull = 0;
+                chargeSocLimitOwner = 0;
+                chargeSocLimitReason = manualChargeLimit;
+                chargeSocLimitSoc = 80;
+            }
+        )
+        """
+        let registration = try XCTUnwrap(ChargeLimitRegistration.parse(output))
+        XCTAssertEqual(registration.manualLimits, [80, 80])
+        XCTAssertEqual(registration.confirmedManualLimit, 80)
+        XCTAssertNil(registration.optimizedChargingLimit)
+    }
+
+    func testNoLimitsAndAnEmptyListMeanNoRegistration() {
+        XCTAssertEqual(ChargeLimitRegistration.parse("No battery level limits set\n"), ChargeLimitRegistration.none)
+        XCTAssertEqual(ChargeLimitRegistration.parse("Battery level limits:\n(\n)\n"), ChargeLimitRegistration.none)
+        XCTAssertNil(ChargeLimitRegistration.none.confirmedManualLimit)
+        XCTAssertFalse(ChargeLimitRegistration.none.hasManualEntry)
+    }
+
+    func testOptimizedChargingAndTerminatedEntriesAreNotTheUsersLimit() throws {
+        let output = """
+        Battery level limits:
+        (
+            { Terminated = 0; chargeSocLimitReason = optimizedBatteryCharging; chargeSocLimitSoc = 80; },
+            { Terminated = 0; chargeSocLimitReason = "manualChargeLimit"; chargeSocLimitSoc = 40; },
+            { Terminated = 1; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 65; }
+        )
+        """
+        let registration = try XCTUnwrap(ChargeLimitRegistration.parse(output))
+        XCTAssertEqual(registration.manualLimits, [40])
+        XCTAssertEqual(registration.confirmedManualLimit, 40)
+        XCTAssertEqual(registration.optimizedChargingLimit, 80)
+        XCTAssertTrue(registration.hasManualEntry)
+    }
+
+    func testDisagreeingEntriesConfirmNothing() throws {
+        let output = "Battery level limits:\n({ Terminated = 0; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 60; },{ Terminated = 0; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 80; })"
+        XCTAssertNil(try XCTUnwrap(ChargeLimitRegistration.parse(output)).confirmedManualLimit)
+    }
+
+    func testUnfamiliarOutputIsUnknownRatherThanNoLimit() {
+        for output in [
+            "",
+            "pmset: unknown option",
+            "Battery level limits:",
+            "Battery level limits:\n(\n  garbage\n)",
+            "Battery level limits:\n({ chargeSocLimitReason = manualChargeLimit; })",
+            "Battery level limits:\n({ chargeSocLimitSoc = 80; })",
+            "Battery level limits:\n({ Terminated = 2; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 80; })",
+            "Battery level limits:\n({ chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 0; })",
+            "Battery level limits:\n({ chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 180; })",
+            "Battery level limits:\n({ chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 80; } trailing)",
+            "Battery level limits:\n({ chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 80; },)",
+            String(repeating: "x", count: 70_000)
+        ] {
+            XCTAssertNil(ChargeLimitRegistration.parse(output), output.prefix(60).description)
+        }
+    }
+
+    // MARK: Helper controller
+
+    func testSettingALimitWritesTheTargetOnceAndConfirmsItAgainstPowerd() throws {
+        let system = FakeChargeSystem(enabled: true, limit: 80)
+        XCTAssertEqual(try system.controller().setLimit(52), .applied)
+        XCTAssertEqual(system.events, ["write 52"])
+        XCTAssertEqual(system.registered, [52])
+    }
+
+    func testEnablingWritesTheTargetBeforeAndAfterSoTheDefaultNeverTakesHold() throws {
+        let system = FakeChargeSystem(enabled: false, limit: 80)
+        XCTAssertEqual(try system.controller().setLimit(60), .applied)
+        XCTAssertEqual(system.events, ["write 60", "enable", "write 60"])
+    }
+
+    func testATargetMacOSHasNotRegisteredYetIsPendingAndIsNotWrittenAgain() throws {
+        let system = FakeChargeSystem(enabled: true, limit: 80)
+        system.registersWrites = false
+        XCTAssertEqual(try system.controller().setLimit(55), .pending)
+        XCTAssertEqual(system.events, ["write 55"], "A slow adoption must not start a write loop")
+    }
+
+    func testOutOfRangeRequestsNeverReachTheSystem() {
+        let system = FakeChargeSystem(enabled: true, limit: 80)
+        for percent in [0, 1, 49, 101, -20, 1000] {
+            XCTAssertThrowsError(try system.controller().setLimit(percent)) {
+                XCTAssertEqual($0 as? ChargeLimitFailure, .invalidLimit)
+            }
+        }
+        XCTAssertTrue(system.events.isEmpty)
+    }
+
+    func testUnsupportedSystemsAreRefusedBeforeAnyWrite() {
+        let unsupportedSystem = FakeChargeSystem(enabled: true, limit: 80)
+        XCTAssertThrowsError(try unsupportedSystem.controller(supported: false).setLimit(60)) {
+            XCTAssertEqual($0 as? ChargeLimitFailure, .unsupported)
+        }
+        let unsupportedAgent = FakeChargeSystem(enabled: true, limit: 80)
+        unsupportedAgent.agentSupported = false
+        XCTAssertThrowsError(try unsupportedAgent.controller().setLimit(60)) {
+            XCTAssertEqual($0 as? ChargeLimitFailure, .unsupported)
+        }
+        XCTAssertTrue(unsupportedSystem.events.isEmpty)
+        XCTAssertTrue(unsupportedAgent.events.isEmpty)
+    }
+
+    func testATargetThatDidNotPersistIsReportedAsAFailure() {
+        let system = FakeChargeSystem(enabled: true, limit: 80)
+        system.dropsWrites = true
+        XCTAssertThrowsError(try system.controller().setLimit(60)) {
+            XCTAssertEqual($0 as? ChargeLimitFailure, .notSaved)
+        }
+    }
+
+    func testReleasingDisablesThroughTheAgentAndRestoresADisplayableStoredTarget() throws {
+        let system = FakeChargeSystem(enabled: true, limit: 52)
+        system.registered = [52]
+        XCTAssertEqual(try system.controller().setLimit(100), .applied)
+        XCTAssertEqual(system.events, ["disable", "store 80"])
+        XCTAssertFalse(system.enabled)
+        XCTAssertTrue(system.registered.isEmpty)
+    }
+
+    func testReleasingKeepsAStoredTargetSystemSettingsCanShow() throws {
+        let system = FakeChargeSystem(enabled: true, limit: 85)
+        system.registered = [85]
+        XCTAssertEqual(try system.controller().setLimit(100), .applied)
+        XCTAssertEqual(system.events, ["disable"])
+    }
+
+    func testAnAgentThatIsOffIsEnabledFirstSoItWithdrawsALeftoverRegistration() throws {
+        let system = FakeChargeSystem(enabled: false, limit: 80)
+        system.registered = [80]
+        XCTAssertEqual(try system.controller().setLimit(100), .applied)
+        XCTAssertEqual(system.events, ["enable", "disable"])
+    }
+
+    func testReleasingWhenNothingIsSetTouchesNothing() throws {
+        let system = FakeChargeSystem(enabled: false, limit: 80)
+        system.featureStored = false
+        XCTAssertEqual(try system.controller().setLimit(100), .applied)
+        XCTAssertTrue(system.events.isEmpty)
+    }
+
+    func testALimitMacOSKeepsEnforcingIsReportedRatherThanAssumedReleased() {
+        let system = FakeChargeSystem(enabled: true, limit: 60)
+        system.ignoresDisable = true
+        XCTAssertThrowsError(try system.controller().setLimit(100)) {
+            XCTAssertEqual($0 as? ChargeLimitFailure, .notReleased)
+        }
+    }
+
+    // MARK: Status
+
+    func testStatusDescribesWhatMacOSIsDoing() {
+        func subtitle(percent: Int, charging: Bool, external: Bool = true, registered: [Int]? = [60], toFull: Bool = false) -> String? {
+            let registration = registered.map { limits in
+                ChargeLimitRegistration(entries: limits.map { .init(limit: $0, reason: ChargeLimitRegistration.manualReason, terminated: false) })
+            }
+            return ChargeLimitStatus.snapshot(for: ChargeLimitReading(
+                isSupported: true,
+                agent: ChargeAgentState(limit: 60, enabled: true),
+                battery: BatteryPowerSource(percent: percent, isCharging: charging, isOnExternalPower: external),
+                registration: registration,
+                isChargingToFull: toFull
+            )).subtitle
+        }
+        XCTAssertEqual(subtitle(percent: 40, charging: true), "Charging to 60%")
+        XCTAssertEqual(subtitle(percent: 78, charging: false), "Draining to 60%")
+        XCTAssertEqual(subtitle(percent: 60, charging: false), "Holding at 60%")
+        XCTAssertEqual(subtitle(percent: 57, charging: false), "Holding at 60%")
+        XCTAssertEqual(subtitle(percent: 30, charging: false), "Limited to 60%")
+        XCTAssertEqual(subtitle(percent: 70, charging: false, registered: []), "Waiting for macOS to apply 60%")
+        XCTAssertEqual(subtitle(percent: 70, charging: false, registered: [80]), "Waiting for macOS to apply 60%")
+        XCTAssertEqual(subtitle(percent: 70, charging: false, registered: nil), "Limited to 60%")
+        XCTAssertEqual(subtitle(percent: 70, charging: false, external: false, registered: []), "Limited to 60%")
+        XCTAssertEqual(subtitle(percent: 70, charging: true, toFull: true), ChargeLimitStatus.chargingToFull)
+        XCTAssertEqual(subtitle(percent: 75, charging: true), ChargeLimitStatus.chargingToFull)
+    }
+
+    func testStatusCarriesTheSystemLimitAndReportsOffUnknownAndUnsupported() {
+        let on = ChargeLimitStatus.snapshot(for: ChargeLimitReading(isSupported: true, agent: ChargeAgentState(limit: 73, enabled: true)))
+        XCTAssertTrue(on.isOn)
+        XCTAssertEqual(on.level, 73)
+        XCTAssertEqual(on.subtitle, "Limited to 73%")
+
+        let off = ChargeLimitStatus.snapshot(for: ChargeLimitReading(isSupported: true, agent: ChargeAgentState(limit: 80, enabled: false)))
+        XCTAssertEqual(off, SwitchSnapshot.off)
+
+        let unknown = ChargeLimitStatus.snapshot(for: ChargeLimitReading(isSupported: nil))
+        XCTAssertFalse(unknown.isOn)
+        XCTAssertTrue(unknown.isAvailable, "A slow answer from macOS is not the same as no support")
+        XCTAssertEqual(unknown.warning, ChargeLimitStatus.unavailableMessage)
+
+        let unsupported = ChargeLimitStatus.snapshot(for: ChargeLimitReading(isSupported: false))
+        XCTAssertFalse(unsupported.isAvailable)
+        XCTAssertEqual(unsupported.warning, ChargeLimitStatus.unsupportedMessage)
+    }
+
+    func testOptimizedChargingPauseIsNamedWhenItHoldsBelowTheLimit() {
+        let reading = ChargeLimitReading(
+            isSupported: true,
+            agent: ChargeAgentState(limit: 90, enabled: true),
+            battery: BatteryPowerSource(percent: 80, isCharging: false, isOnExternalPower: true),
+            registration: ChargeLimitRegistration(entries: [
+                .init(limit: 90, reason: ChargeLimitRegistration.manualReason, terminated: false),
+                .init(limit: 80, reason: ChargeLimitRegistration.optimizedChargingReason, terminated: false)
+            ])
+        )
+        XCTAssertEqual(ChargeLimitStatus.snapshot(for: reading).subtitle, ChargeLimitStatus.optimizedChargingPause)
+    }
+
+    // MARK: Switch and preferences
+
+    func testSwitchClampsTheLevelAndReleasesWithOneHundred() {
+        let requester = RecordingRequester()
+        let limiter = ChargeLimitSwitch(reader: FixedReader(), requester: requester, isOffered: true)
+        XCTAssertNil(limiter.setLimit(63))
+        XCTAssertNil(limiter.setLimit(12))
+        XCTAssertNil(limiter.setLimit(400))
+        XCTAssertNil(limiter.setLimit(nil))
+        XCTAssertEqual(requester.requests, [63, 50, 99, 100])
+        requester.result = .failure("macOS did not save the charge limit.")
+        XCTAssertEqual(limiter.setLimit(60), "macOS did not save the charge limit.")
+    }
+
+    func testSwitchDoesNothingWhereItIsNotOffered() {
+        let requester = RecordingRequester()
+        let limiter = ChargeLimitSwitch(reader: FixedReader(), requester: requester, isOffered: false)
+        XCTAssertEqual(limiter.setLimit(60), ChargeLimitFailure.unsupported.message)
+        XCTAssertFalse(limiter.snapshot().isAvailable)
+        XCTAssertTrue(requester.requests.isEmpty)
+    }
+
+    func testStoredLevelDefaultsToEightyAndStaysInRange() {
+        let defaults = InMemoryUserDefaults()
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 80)
+        ChargeLimitPreferences.store(52, in: defaults)
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 52)
+        defaults.set(5, forKey: ChargeLimitPreferences.levelKey)
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 50)
+        defaults.set(100, forKey: ChargeLimitPreferences.levelKey)
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 99)
+    }
+
+    // MARK: Store
+
+    @MainActor
+    func testChoosingALevelAppliesItAndTurningOffReleasesIt() async throws {
+        let controller = ChargeStoreController()
+        let defaults = InMemoryUserDefaults()
+        let store = SwitchStore(controller: controller, defaults: defaults, enableRuntimeServices: false)
+        XCTAssertEqual(store.chargeLimitLevel, 80)
+
+        store.setChargeLimitLevel(52)
+        try await waitUntil { controller.requests.count == 1 && !store.isActionBusy(.chargeLimit) }
+        XCTAssertEqual(controller.requests, [52])
+        XCTAssertEqual(store.chargeLimitLevel, 52)
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 52)
+        XCTAssertEqual(store.snapshots[.chargeLimit]?.isOn, true)
+
+        store.set(.chargeLimit, enabled: false)
+        try await waitUntil { controller.requests.count == 2 && !store.isActionBusy(.chargeLimit) }
+        XCTAssertEqual(controller.requests, [52, nil])
+        XCTAssertEqual(store.snapshots[.chargeLimit]?.isOn, false)
+        XCTAssertEqual(store.chargeLimitLevel, 52, "Turning the limit off keeps the chosen level")
+    }
+
+    @MainActor
+    func testARunOfStepperChangesSendsOnlyTheLastLevel() async throws {
+        let controller = ChargeStoreController()
+        let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        for level in [61, 62, 63, 64] { store.setChargeLimitLevel(level, debounced: true) }
+        XCTAssertEqual(store.chargeLimitLevel, 64)
+        XCTAssertTrue(controller.requests.isEmpty)
+        try await waitUntil(timeout: 4) { controller.requests.count == 1 && !store.isActionBusy(.chargeLimit) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(controller.requests, [64])
+    }
+
+    @MainActor
+    func testALimitChangedInSystemSettingsBecomesTheLevelShown() async throws {
+        let controller = ChargeStoreController()
+        let defaults = InMemoryUserDefaults()
+        let store = SwitchStore(controller: controller, defaults: defaults, enableRuntimeServices: false)
+        controller.setSystem(limit: 85, enabled: true)
+        store.refreshAsync(.chargeLimit)
+        try await waitUntil { store.chargeLimitLevel == 85 }
+        XCTAssertEqual(ChargeLimitPreferences.storedLevel(in: defaults), 85)
+        XCTAssertTrue(controller.requests.isEmpty, "Mac Switch reads the system setting; it never writes its own back")
+
+        // A limit another tool set outside the offered range is shown but not adopted.
+        controller.setSystem(limit: 30, enabled: true)
+        store.refreshAsync(.chargeLimit)
+        try await waitUntil { store.snapshots[.chargeLimit]?.level == 30 }
+        XCTAssertEqual(store.chargeLimitLevel, 85)
+    }
+
+    @MainActor
+    func testHidingTheRowReleasesTheLimitOnlyWhenMacSwitchMayChangeIt() async throws {
+        let allowed = ChargeStoreController()
+        allowed.setSystem(limit: 60, enabled: true)
+        let store = SwitchStore(controller: allowed, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        store.setEnabled(.chargeLimit, true)
+        try await waitUntil { store.snapshots[.chargeLimit]?.isOn == true }
+        store.setEnabled(.chargeLimit, false)
+        try await waitUntil { !store.enabledKinds.contains(.chargeLimit) }
+        XCTAssertEqual(allowed.requests, [nil], "Hiding follows the app convention and turns the switch off")
+
+        // Never authorized: a limit chosen in System Settings is left alone and hiding is not blocked.
+        let unauthorized = ChargeStoreController()
+        unauthorized.canChange = false
+        unauthorized.setSystem(limit: 80, enabled: true)
+        let other = SwitchStore(controller: unauthorized, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        other.setEnabled(.chargeLimit, true)
+        try await waitUntil { other.snapshots[.chargeLimit]?.isOn == true }
+        other.setEnabled(.chargeLimit, false)
+        XCTAssertFalse(other.enabledKinds.contains(.chargeLimit))
+        XCTAssertTrue(unauthorized.requests.isEmpty)
+    }
+
+    // MARK: Helper transport
+
+    func testChargeLimitRequestsTravelOverXPCWithoutDisturbingTheSleepLease() throws {
+        let power = ChargeTestPower()
+        let charge = ScriptedChargeController()
+        let server = SleepHelperServer(
+            coordinator: try SleepLeaseCoordinator(power: power, recovery: ChargeTestRecovery()),
+            requirement: try currentProcessRequirement(),
+            chargeLimit: charge
+        )
+        let listener = ChargeTestListener(server: server)
+        defer { listener.close() }
+        let client = SleepHelperClient(connectionFactory: { listener.connect() }, serviceValidation: { nil })
+
+        XCTAssertNil(client.setDisabled(true, until: nil))
+        XCTAssertEqual(client.setChargeLimit(60), .success(.applied))
+        charge.script(.success(.pending))
+        XCTAssertEqual(client.setChargeLimit(100), .success(.pending))
+        charge.script(.failure(.notSaved))
+        XCTAssertEqual(client.setChargeLimit(70), .failure(ChargeLimitFailure.notSaved.message))
+        XCTAssertTrue(power.disabled, "A refused charge limit must not drop the Keep Awake lease")
+
+        XCTAssertEqual(client.setChargeLimit(30), .failure(ChargeLimitFailure.invalidLimit.message))
+        XCTAssertEqual(client.setChargeLimit(101), .failure(ChargeLimitFailure.invalidLimit.message))
+        XCTAssertEqual(charge.requests, [60, 100, 70], "Out-of-range levels never leave the app")
+        XCTAssertNil(client.setDisabled(false, until: nil))
+    }
+
+    func testAHelperWithoutChargeControlReportsItAsUnsupported() throws {
+        let server = SleepHelperServer(
+            coordinator: try SleepLeaseCoordinator(power: ChargeTestPower(), recovery: ChargeTestRecovery()),
+            requirement: try currentProcessRequirement()
+        )
+        let listener = ChargeTestListener(server: server)
+        defer { listener.close() }
+        let client = SleepHelperClient(connectionFactory: { listener.connect() }, serviceValidation: { nil })
+        XCTAssertEqual(client.setChargeLimit(60), .failure(ChargeLimitFailure.unsupported.message))
+    }
+
+    func testAnUnauthorizedHelperPointsToChargeLimitSettings() {
+        let client = SleepHelperClient(
+            connectionFactory: { XCTFail("No connection is opened before authorization"); return NSXPCConnection() },
+            serviceValidation: { SleepHelperClient.chargeLimitApprovalMessage }
+        )
+        XCTAssertEqual(client.setChargeLimit(60), .failure(SleepHelperClient.chargeLimitApprovalMessage))
+        XCTAssertTrue(SleepHelperClient.chargeLimitApprovalMessage.lowercased().contains("charge limit"))
+        XCTAssertFalse(SleepHelperClient.chargeLimitApprovalMessage.lowercased().contains("login item"),
+                       "The fix button must open Charge Limit settings, where authorization starts")
+    }
+
+    // MARK: Localization
+
+    func testEveryShippedLanguageLocalizesTheChargeLimitExperience() throws {
+        var expectedKeys: Set<String> = [
+            "Limited to %@", "Charging to %@", "Draining to %@", "Holding at %@", "Waiting for macOS to apply %@",
+            ChargeLimitStatus.chargingToFull, ChargeLimitStatus.optimizedChargingPause,
+            ChargeLimitStatus.unsupportedMessage, ChargeLimitStatus.unavailableMessage,
+            SleepHelperClient.chargeLimitApprovalMessage,
+            HelperFeature.chargeLimit.unsignedMessage, HelperFeature.chargeLimit.identityMessage,
+            HelperFeature.chargeLimit.unavailableMessage, HelperFeature.chargeLimit.timeoutMessage,
+            "Enable \"Charge Limit\" failed", "Disable \"Charge Limit\" failed", "Charge Limit is not available",
+            "Open Charge Limit", "Charge Limit enabled", "Charge Limit available", "Charge Limit unavailable",
+            "Charge Limit sets the macOS charge limit, including levels below the 80% that System Settings offers.",
+            "Limit:", "Charge limit", "Decrease charge limit", "Increase charge limit",
+            "Authorize Charge Limit", "Charge Limit access is ready",
+            "Authorize Charge Limit once in Login Items. Later changes do not request your password.",
+            "Allow Mac Switch in Login Items & Extensions to finish authorization.",
+            "Above the limit, the Mac runs on battery while plugged in until it reaches the limit.",
+            "macOS occasionally charges to full to calibrate the battery, whatever the limit.",
+            "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.",
+            "System Settings may show 0% while the limit is below 80%.",
+            "Choose charge limit", "Charge Limit options",
+            "Use the Charge Limit options panel to choose the level macOS stops charging at."
+        ]
+        for failure in [ChargeLimitFailure.unsupported, .invalidLimit, .unreadable, .notSaved, .notEnabled, .notDisabled, .notReleased] {
+            expectedKeys.insert(failure.message)
+        }
+        // "Limit:" is spelled the same in several languages.
+        let sharedSpellings: Set<String> = ["Limit:"]
+        for locale in ["en", "zh-Hans", "zh-Hant", "es", "ja", "ko", "de", "fr", "it", "pt"] {
+            let localized = try strings(in: locale)
+            for key in expectedKeys {
+                let value = try XCTUnwrap(localized[key], "\(locale) is missing \(key)")
+                XCTAssertEqual(value.contains("%@"), key.contains("%@"), "\(locale) changed the placeholder in \(key)")
+                if locale != "en", !sharedSpellings.contains(key) {
+                    XCTAssertNotEqual(value, key, "\(locale) did not translate \(key)")
+                }
+            }
+        }
+        for language in AppLanguage.allCases where language != .english && language != .system {
+            XCTAssertNotEqual(L10n.switchTitle(.chargeLimit, language: language), "Charge Limit", "\(language) has no switch title")
+        }
+    }
+
+    func testChargeLimitSubtitlesLocalizeWithTheirLevel() throws {
+        let match = try XCTUnwrap(L10n.runtimeTemplateMatch(for: "Waiting for macOS to apply 52%"))
+        XCTAssertEqual(match.template, "Waiting for macOS to apply %@")
+        XCTAssertEqual(match.argument, "52%")
+        XCTAssertEqual(L10n.runtimeTemplateMatch(for: "Holding at 60%")?.template, "Holding at %@")
+        XCTAssertEqual(L10n.runtimeTemplateMatch(for: "Limited to 73%")?.argument, "73%")
+        let catalog = try strings(in: "zh-Hans")
+        let template = try XCTUnwrap(catalog["Draining to %@"])
+        XCTAssertEqual(template.replacingOccurrences(of: "%@", with: "50%"), "正在放电至 50%")
+    }
+
+    // MARK: Helpers
+
+    private func strings(in locale: String) throws -> [String: String] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/\(locale).lproj/Localizable.strings")
+        return try XCTUnwrap(PropertyListSerialization.propertyList(from: try Data(contentsOf: url), format: nil) as? [String: String])
+    }
+
+    @MainActor
+    private func waitUntil(timeout: TimeInterval = 3, _ condition: @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition(), "Condition was not met within \(timeout)s")
+    }
+
+    private func currentProcessRequirement() throws -> String {
+        var dynamic: SecCode?, code: SecStaticCode?, requirement: SecRequirement?, text: CFString?
+        XCTAssertEqual(SecCodeCopySelf([], &dynamic), errSecSuccess)
+        XCTAssertEqual(SecCodeCopyStaticCode(try XCTUnwrap(dynamic), [], &code), errSecSuccess)
+        XCTAssertEqual(SecCodeCopyDesignatedRequirement(try XCTUnwrap(code), [], &requirement), errSecSuccess)
+        XCTAssertEqual(SecRequirementCopyString(try XCTUnwrap(requirement), [], &text), errSecSuccess)
+        return try XCTUnwrap(text) as String
+    }
+}
+
+/// macOS as the helper sees it: the agent, its preferences, and powerd's registrations.
+private final class FakeChargeSystem: ChargeAgentControlling, ChargePreferenceStoring, ChargeRegistrationReading, @unchecked Sendable {
+    var enabled: Bool
+    var agentLimit: Int
+    var featureStored: Bool?
+    var storedLimit: Int?
+    var registered: [Int] = []
+    var agentSupported = true
+    var registersWrites = true
+    var dropsWrites = false
+    var ignoresDisable = false
+    private(set) var events: [String] = []
+
+    init(enabled: Bool, limit: Int) {
+        self.enabled = enabled
+        agentLimit = limit
+        featureStored = enabled
+        storedLimit = limit
+    }
+
+    func controller(supported: Bool = true) -> ChargeLimitController {
+        ChargeLimitController(agent: self, preferences: self, registration: self, isSupportedSystem: { supported }, sleep: { _ in })
+    }
+
+    func isSupported() -> Bool { agentSupported }
+    func limitState() throws -> ChargeAgentState { ChargeAgentState(limit: agentLimit, enabled: enabled) }
+    func enable() throws {
+        events.append("enable")
+        enabled = true
+        featureStored = true
+        if let storedLimit, registersWrites { registered = [storedLimit] }
+    }
+    func disable() throws {
+        events.append("disable")
+        guard !ignoresDisable else { return }
+        enabled = false
+        featureStored = false
+        registered = []
+    }
+    func read() throws -> ChargePreferenceState { ChargePreferenceState(featureEnabled: featureStored, limit: storedLimit) }
+    func write(limit: Int) throws {
+        events.append("write \(limit)")
+        guard !dropsWrites else { return }
+        featureStored = true
+        storedLimit = limit
+        if enabled {
+            agentLimit = limit
+            if registersWrites { registered = [limit] }
+        }
+    }
+    func writeStoredLimit(_ limit: Int) throws {
+        events.append("store \(limit)")
+        storedLimit = limit
+    }
+    func registration() throws -> ChargeLimitRegistration {
+        ChargeLimitRegistration(entries: registered.map { .init(limit: $0, reason: ChargeLimitRegistration.manualReason, terminated: false) })
+    }
+}
+
+private struct FixedReader: ChargeLimitStateReading {
+    func read() -> ChargeLimitReading { ChargeLimitReading(isSupported: true, agent: ChargeAgentState(limit: 80, enabled: false)) }
+}
+
+private final class RecordingRequester: ChargeLimitRequesting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Int] = []
+    private var stored = ChargeLimitRequestResult.success(.applied)
+    var requests: [Int] { lock.withLock { recorded } }
+    var result: ChargeLimitRequestResult {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+    func setChargeLimit(_ percent: Int) -> ChargeLimitRequestResult {
+        lock.withLock { recorded.append(percent); return stored }
+    }
+}
+
+private final class ChargeStoreController: SystemSwitchControlling, @unchecked Sendable {
+    var onExternalChange: (@Sendable (SwitchKind) -> Void)?
+    private let lock = NSLock()
+    private var recorded: [Int?] = []
+    private var system = ChargeAgentState(limit: 80, enabled: false)
+
+    var canChange = true
+    var canChangeChargeLimit: Bool { canChange }
+    var requests: [Int?] { lock.withLock { recorded } }
+    func setSystem(limit: Int, enabled: Bool) { lock.withLock { system = ChargeAgentState(limit: limit, enabled: enabled) } }
+
+    func snapshot(for kind: SwitchKind, keepAwakeDuration: KeepAwakeDuration) -> SwitchSnapshot {
+        guard kind == .chargeLimit else { return .off }
+        let state = lock.withLock { system }
+        guard state.enabled else { return .off }
+        return SwitchSnapshot(isOn: true, isAvailable: true, subtitle: "Limited to \(state.limit)%", warning: nil, level: state.limit)
+    }
+    func set(_ kind: SwitchKind, enabled: Bool, keepAwakeDuration: KeepAwakeDuration) -> SwitchOperationResult {
+        SwitchOperationResult(snapshot: snapshot(for: kind, keepAwakeDuration: keepAwakeDuration), error: nil)
+    }
+    func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
+        lock.withLock {
+            recorded.append(level)
+            system = ChargeAgentState(limit: level ?? system.limit, enabled: level != nil)
+        }
+        return SwitchOperationResult(snapshot: snapshot(for: .chargeLimit, keepAwakeDuration: .indefinitely), error: nil)
+    }
+    func setKeepAwake(enabled: Bool, duration: TimeInterval?, defaultDuration: KeepAwakeDuration) -> SwitchOperationResult {
+        SwitchOperationResult(snapshot: .off, error: nil)
+    }
+    func performXcodeClean(progress: @escaping @Sendable (Double) -> Void) -> SwitchOperationResult {
+        SwitchOperationResult(snapshot: .off, error: nil)
+    }
+    func prepareForTermination() {}
+}
+
+private final class ScriptedChargeController: ChargeLimitControlling, @unchecked Sendable {
+    enum Step { case success(ChargeLimitOutcome), failure(ChargeLimitFailure) }
+    private let lock = NSLock()
+    private var recorded: [Int] = []
+    private var next = Step.success(.applied)
+    var requests: [Int] { lock.withLock { recorded } }
+    func script(_ step: Step) { lock.withLock { next = step } }
+    func setLimit(_ percent: Int) throws -> ChargeLimitOutcome {
+        let step = lock.withLock { () -> Step in recorded.append(percent); return next }
+        switch step {
+        case .success(let outcome): return outcome
+        case .failure(let failure): throw failure
+        }
+    }
+}
+
+private final class ChargeTestListener: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    private let server: SleepHelperServer
+    private let listener = NSXPCListener.anonymous()
+    init(server: SleepHelperServer) {
+        self.server = server
+        super.init()
+        listener.delegate = self
+        listener.resume()
+    }
+    func connect() -> NSXPCConnection { NSXPCConnection(listenerEndpoint: listener.endpoint) }
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        server.listener(listener, shouldAcceptNewConnection: connection)
+    }
+    func close() { listener.invalidate() }
+}
+
+private final class ChargeTestPower: SleepPowerControlling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var state = false
+    var disabled: Bool { lock.withLock { state } }
+    func isSleepDisabled() throws -> Bool { disabled }
+    func setSleepDisabled(_ disabled: Bool) throws { lock.withLock { state = disabled } }
+}
+
+private final class ChargeTestRecovery: SleepRecoveryStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var state = false
+    func needsRecovery() throws -> Bool { lock.withLock { state } }
+    func setNeedsRecovery(_ value: Bool) throws { lock.withLock { state = value } }
+}

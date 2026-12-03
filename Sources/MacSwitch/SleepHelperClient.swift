@@ -14,9 +14,71 @@ extension LidSleepControlling {
     func removeLeaseObserver(_ id: UUID) {}
 }
 
-final class SleepHelperClient: LidSleepControlling, @unchecked Sendable {
+protocol ChargeLimitRequesting: Sendable {
+    /// 50...99 sets the macOS charge limit; 100 releases it.
+    func setChargeLimit(_ percent: Int) -> ChargeLimitRequestResult
+}
+
+enum ChargeLimitRequestResult: Equatable, Sendable {
+    case success(ChargeLimitOutcome)
+    case failure(String)
+}
+
+/// The one privileged helper serves both features; only the wording differs.
+enum HelperFeature: Sendable {
+    case keepAwake
+    case chargeLimit
+
+    var approvalMessage: String {
+        switch self {
+        case .keepAwake: return SleepHelperClient.approvalMessage
+        case .chargeLimit: return SleepHelperClient.chargeLimitApprovalMessage
+        }
+    }
+    var unsignedMessage: String {
+        switch self {
+        case .keepAwake: return "Keep Awake authorization requires the signed Mac Switch app. Install the latest release in Applications."
+        case .chargeLimit: return "Charge Limit requires the signed Mac Switch app. Install the latest release in Applications."
+        }
+    }
+    func registrationFailure(_ detail: String) -> String {
+        switch self {
+        case .keepAwake: return "Could not register Keep Awake access: \(detail)"
+        case .chargeLimit: return "Could not register Charge Limit access: \(detail)"
+        }
+    }
+    var identityMessage: String {
+        switch self {
+        case .keepAwake: return "Could not verify the Keep Awake helper identity."
+        case .chargeLimit: return "Could not verify the Charge Limit helper identity."
+        }
+    }
+    var unavailableMessage: String {
+        switch self {
+        case .keepAwake: return "Keep Awake helper is unavailable."
+        case .chargeLimit: return "Charge Limit helper is unavailable."
+        }
+    }
+    func requestFailure(_ detail: String) -> String {
+        switch self {
+        case .keepAwake: return "Keep Awake helper could not complete the request: \(detail)"
+        case .chargeLimit: return "Charge Limit helper could not complete the request: \(detail)"
+        }
+    }
+    var timeoutMessage: String {
+        switch self {
+        case .keepAwake: return "Keep Awake helper timed out. Retry the operation."
+        case .chargeLimit: return "Charge Limit helper timed out. Retry the operation."
+        }
+    }
+    /// A charge limit request waits on macOS, which can be slow right after boot.
+    var timeout: TimeInterval { self == .chargeLimit ? 25 : 15 }
+}
+
+final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unchecked Sendable {
     static let shared = SleepHelperClient()
     static let approvalMessage = "Keep Awake needs one-time authorization. Open Keep Awake settings, then allow Mac Switch in Login Items & Extensions."
+    static let chargeLimitApprovalMessage = "Charge Limit needs one-time authorization. Open Charge Limit settings and choose Authorize."
     private let queue = DispatchQueue(label: "com.maxyu.macswitch.sleep-client")
     private var connection: NSXPCConnection?
     private var connectionGeneration: UUID?
@@ -61,23 +123,25 @@ final class SleepHelperClient: LidSleepControlling, @unchecked Sendable {
     private var service: SMAppService { .daemon(plistName: SleepHelperIdentity.plistName) }
     var isReady: Bool { service.status == .enabled }
 
-    func authorize() -> String? { queue.sync { prepare(allowRegistration: true) } }
+    func authorize(for feature: HelperFeature = .keepAwake) -> String? {
+        queue.sync { prepare(allowRegistration: true, feature: feature) }
+    }
 
-    private func prepare(allowRegistration: Bool) -> String? {
+    private func prepare(allowRegistration: Bool, feature: HelperFeature = .keepAwake) -> String? {
         if let serviceValidation { return serviceValidation() }
         guard Bundle.main.bundleIdentifier == SleepHelperIdentity.appIdentifier,
               SleepHelperIdentity.ownTeam() != nil else {
-            return "Keep Awake authorization requires the signed Mac Switch app. Install the latest release in Applications."
+            return feature.unsignedMessage
         }
         if service.status == .notRegistered, allowRegistration {
             do { try service.register() }
             catch {
                 if service.status != .requiresApproval && service.status != .enabled {
-                    return "Could not register Keep Awake access: \(error.localizedDescription)"
+                    return feature.registrationFailure(error.localizedDescription)
                 }
             }
         }
-        guard service.status == .enabled else { return Self.approvalMessage }
+        guard service.status == .enabled else { return feature.approvalMessage }
         return nil
     }
 
@@ -95,7 +159,37 @@ final class SleepHelperClient: LidSleepControlling, @unchecked Sendable {
         }
     }
 
+    func setChargeLimit(_ percent: Int) -> ChargeLimitRequestResult {
+        queue.sync {
+            // Checked here as well as in the helper, so an out-of-range number never leaves the app.
+            guard ChargeLimitPolicy.isValid(percent) else { return .failure(ChargeLimitFailure.invalidLimit.message) }
+            if let error = prepare(allowRegistration: false, feature: .chargeLimit) { return .failure(error) }
+            let result = SleepHelperReply()
+            if let error = send(.chargeLimit, result: result, { proxy in
+                proxy.setChargeLimit(percent) { status, error in result.finish(error, status: status) }
+            }) {
+                return .failure(error)
+            }
+            if let error = result.error { return .failure(error) }
+            return .success(result.status.flatMap(ChargeLimitOutcome.init(rawValue:)) ?? .pending)
+        }
+    }
+
     private func request(_ operation: (any SleepHelperProtocol, @escaping (String?) -> Void) -> Void) -> String? {
+        let result = SleepHelperReply()
+        let transportError = send(.keepAwake, result: result) { proxy in
+            operation(proxy) { error in result.finish(error) }
+        }
+        let error = transportError ?? result.error
+        if error != nil {
+            // Releasing a connection also releases its lease, even after an uncertain reply.
+            discardConnection()
+        }
+        return error
+    }
+
+    /// Returns a message only when the request did not reach the helper or was not answered.
+    private func send(_ feature: HelperFeature, result: SleepHelperReply, _ operation: (any SleepHelperProtocol) -> Void) -> String? {
         if connectionGeneration != stateLock.withLock({ liveGeneration }) { discardConnection() }
         if connection == nil {
             let newConnection: NSXPCConnection
@@ -104,7 +198,7 @@ final class SleepHelperClient: LidSleepControlling, @unchecked Sendable {
             } else {
                 guard let team = SleepHelperIdentity.ownTeam(),
                       let requirement = SleepHelperIdentity.requirement(identifier: SleepHelperIdentity.serviceIdentifier, team: team) else {
-                    return "Could not verify the Keep Awake helper identity."
+                    return feature.identityMessage
                 }
                 newConnection = NSXPCConnection(machServiceName: SleepHelperIdentity.serviceIdentifier, options: .privileged)
                 newConnection.setCodeSigningRequirement(requirement)
@@ -118,21 +212,17 @@ final class SleepHelperClient: LidSleepControlling, @unchecked Sendable {
             newConnection.resume()
             connection = newConnection
         }
-        guard let connection else { return "Keep Awake helper is unavailable." }
-        let result = SleepHelperReply()
+        guard let connection else { return feature.unavailableMessage }
+        let transport = SleepHelperReply()
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
-            result.finish("Keep Awake helper could not complete the request: \(error.localizedDescription)")
-        }) as? any SleepHelperProtocol else { return "Keep Awake helper is unavailable." }
-        operation(proxy) { error in result.finish(error) }
-        if result.semaphore.wait(timeout: .now() + 15) != .success {
-            result.finish("Keep Awake helper timed out. Retry the operation.")
+            transport.finish(feature.requestFailure(error.localizedDescription))
+            result.finish(nil)
+        }) as? any SleepHelperProtocol else { return feature.unavailableMessage }
+        operation(proxy)
+        if result.semaphore.wait(timeout: .now() + feature.timeout) != .success {
+            return feature.timeoutMessage
         }
-        let error = result.error
-        if error != nil {
-            // Releasing a connection also releases its lease, even after an uncertain reply.
-            discardConnection()
-        }
-        return error
+        return transport.error
     }
 }
 
@@ -141,11 +231,14 @@ private final class SleepHelperReply: @unchecked Sendable {
     private let lock = NSLock()
     private var finished = false
     private var storedError: String?
+    private var storedStatus: Int?
     var error: String? { lock.withLock { storedError } }
-    func finish(_ error: String?) {
+    var status: Int? { lock.withLock { storedStatus } }
+    func finish(_ error: String?, status: Int? = nil) {
         lock.withLock {
             guard !finished else { return }
             storedError = error
+            storedStatus = status
             finished = true
             semaphore.signal()
         }

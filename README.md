@@ -37,6 +37,7 @@ Mac Switch currently includes:
 | Show Hidden Files | |
 | Low Power Mode | |
 | Energy Mode | |
+| Charge Limit, on Apple silicon notebooks with macOS 27 | |
 
 Software Update checks are included for official builds distributed through the app's update feed.
 
@@ -46,9 +47,23 @@ Software Update checks are included for official builds distributed through the 
 
 Choose which switches appear in the menu, hide what you do not use, and drag visible menu items directly in the dashboard to match your workflow. Preferences include General, Customize, and About panels, with per-switch options where a control needs extra setup.
 
-Keep Awake has a timer button directly in its dashboard row. Click it, or right-click the row, to select a duration and toggle **Keep awake when the lid is closed**. The selected duration is marked, and the same settings stay synchronized with Customize. Changing the lid option during a running session preserves its deadline; changing the duration restarts the timer with that duration. Lid-closed operation uses a bundled signed helper. Choose **Authorize Keep Awake** in Customize > Keep Awake, then approve it once in System Settings > General > Login Items & Extensions; subsequent changes do not prompt for a password. The helper restores the original sleep policy when the session ends, the app disconnects, or a timed session expires. It accepts only the signed Mac Switch app and exposes only the sleep operation.
+Keep Awake has a timer button directly in its dashboard row. Click it, or right-click the row, to select a duration and toggle **Keep awake when the lid is closed**. The selected duration is marked, and the same settings stay synchronized with Customize. Changing the lid option during a running session preserves its deadline; changing the duration restarts the timer with that duration. Lid-closed operation uses a bundled signed helper. Choose **Authorize Keep Awake** in Customize > Keep Awake, then approve it once in System Settings > General > Login Items & Extensions; subsequent changes do not prompt for a password. The helper restores the original sleep policy when the session ends, the app disconnects, or a timed session expires. It accepts only the signed Mac Switch app and exposes only two operations: the lid-closed sleep setting and the charge limit.
 
 Night Shift follows the macOS model: like Control Center, the dashboard switch makes a temporary change that lasts until the next scheduled time, and the row shows when that is, such as **On until 07:00** or **Off until sunset**. Open the clock button beside Night Shift in the menu bar (or right-click the row) to choose **Off**, **Sunset to Sunrise**, **Custom**, or **Always On**. Custom start/end times and **Keep the switch as set** are available in the same quick panel, without opening Customize. **Always On** keeps it on around the clock. Turn on **Keep the switch as set** to make the switch itself persistent, whatever the schedule; turning the option off restores your previous schedule. Modes hold Night Shift through scheduled times and restore the exact schedule they replaced. The panel also shows what last changed Night Shift, such as the macOS schedule or Control Center.
+
+Charge Limit controls the charge limit that macOS itself enforces, the one under System Settings > Battery > Charging. System Settings offers 80% to 100%; Mac Switch can set any level from 50% to 99%. Open the level button beside Charge Limit in the menu bar (or right-click the row) to step the level by 1% or pick 50%, 60%, 70%, 80% or 90%; choosing a level applies it. Turning the switch off removes the limit and the Mac charges to 100%. The switch always shows the system's setting: a limit changed in System Settings appears here, and Mac Switch does not write its own value back.
+
+Changing the limit uses the same bundled signed helper as Keep Awake. Choose **Authorize Charge Limit** in Customize > Charge Limit and approve it once in System Settings > General > Login Items & Extensions; if you already authorized Keep Awake there is nothing more to do. Later changes do not prompt for a password. The helper only passes the level to macOS: it does not write to the SMC, cut adapter power, or restart system services.
+
+What to expect with a limit in place:
+
+- When the battery is above the limit, the Mac runs on battery while plugged in until it reaches the limit. The row shows **Draining to 60%**, then **Holding at 60%**.
+- macOS applies a new level on its own schedule: usually within seconds, but while charging it can take a couple of minutes. The row shows **Waiting for macOS to apply 60%** until macOS confirms it.
+- macOS occasionally charges to full to calibrate the battery gauge, whatever the limit. Nothing can prevent that; the row shows **macOS is charging to full** while it happens.
+- Optimized Battery Charging can stay on. With a limit above 80% it may pause at 80% for a while first.
+- System Settings may show 0% while the limit is below 80%. Moving its slider sets a limit of 80% or more again.
+- The limit is a macOS setting and stays after Mac Switch quits or is removed. Turn the switch off before removing Mac Switch. Hiding the row also turns the limit off, unless Mac Switch was never authorized to change it.
+- Levels below 80% rely on macOS behavior that Apple does not document, checked on macOS 27. The switch is offered only on Apple silicon notebooks running macOS 27.
 
 Modes save the original microphone UID, per-channel mute/volume state, and display UUID/resolution before making changes. Switching your default input or selected display does not redirect restoration. If the original device is disconnected, the Mode retains its recovery record until you reconnect it and retry. Interrupted activation or restoration is recovered on the next launch, and completed restoration steps are not repeated. Older sessions that lack device identity ask for manual device recovery in Mode settings.
 

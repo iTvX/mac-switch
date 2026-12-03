@@ -4,6 +4,9 @@ import Security
 @objc public protocol SleepHelperProtocol {
     func setLidSleepDisabled(_ disabled: Bool, until deadline: Date?, reply: @escaping (String?) -> Void)
     func restoreLegacySleepSetting(reply: @escaping (String?) -> Void)
+    /// 50...99 sets the macOS charge limit; 100 releases it. The reply carries a
+    /// `ChargeLimitOutcome` raw value, or a message when the request failed.
+    func setChargeLimit(_ percent: Int, reply: @escaping (Int, String?) -> Void)
 }
 
 public enum SleepHelperIdentity {

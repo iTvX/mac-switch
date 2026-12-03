@@ -15,8 +15,23 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.6")
     ],
     targets: [
-        .target(name: "SleepHelperCore", path: "Sources/SleepHelperCore", linkerSettings: [.linkedFramework("Security")]),
-        .executableTarget(name: "MacSwitchSleepHelper", dependencies: ["SleepHelperCore"], path: "Sources/MacSwitchSleepHelper"),
+        .target(
+            name: "CPowerUI",
+            path: "Sources/CPowerUI",
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedFramework("Foundation")]
+        ),
+        .target(
+            name: "SleepHelperCore",
+            dependencies: ["CPowerUI"],
+            path: "Sources/SleepHelperCore",
+            linkerSettings: [.linkedFramework("Security"), .linkedFramework("IOKit")]
+        ),
+        .executableTarget(
+            name: "MacSwitchSleepHelper",
+            dependencies: ["SleepHelperCore", "CSystemNotify"],
+            path: "Sources/MacSwitchSleepHelper"
+        ),
         .target(
             name: "CSystemNotify",
             path: "Sources/CSystemNotify",

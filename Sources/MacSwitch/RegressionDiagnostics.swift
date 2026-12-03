@@ -658,6 +658,10 @@ enum RegressionDiagnostics {
                 reporter.pass("Play Music: skipped in safe self-test to avoid Automation prompts")
                 continue
             }
+            if kind == .chargeLimit {
+                reporter.pass("Charge Limit: skipped in safe self-test to avoid blocking system IPC")
+                continue
+            }
             let snapshot = controller.snapshot(for: kind, keepAwakeDuration: .indefinitely)
             let state = snapshot.isAvailable ? "available" : "unavailable"
             let enabled = snapshot.isOn ? "on" : "off"
