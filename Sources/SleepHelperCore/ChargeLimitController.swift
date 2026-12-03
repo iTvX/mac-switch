@@ -12,9 +12,15 @@ public struct ChargeAgentState: Equatable, Sendable {
 /// The macOS agent that owns the charge limit (PowerUIAgent).
 public protocol ChargeAgentControlling: Sendable {
     func isSupported() -> Bool
+    /// nil when the agent did not answer in time, which is not the same as "unsupported".
+    func supportState() -> Bool?
     func limitState() throws -> ChargeAgentState
     func enable() throws
     func disable() throws
+}
+
+public extension ChargeAgentControlling {
+    func supportState() -> Bool? { isSupported() }
 }
 
 public struct ChargePreferenceState: Equatable, Sendable {
@@ -55,6 +61,8 @@ public final class ChargeLimitController: ChargeLimitControlling, @unchecked Sen
     private let preferences: any ChargePreferenceStoring
     private let registration: any ChargeRegistrationReading
     private let isSupportedSystem: @Sendable () -> Bool
+    private let canReleaseOnThisSystem: @Sendable () -> Bool
+    private let isOnExternalPower: @Sendable () -> Bool
     private let sleep: @Sendable (TimeInterval) -> Void
     private let lock = NSLock()
 
@@ -69,12 +77,16 @@ public final class ChargeLimitController: ChargeLimitControlling, @unchecked Sen
         preferences: any ChargePreferenceStoring,
         registration: any ChargeRegistrationReading,
         isSupportedSystem: @escaping @Sendable () -> Bool,
+        canReleaseOnThisSystem: (@Sendable () -> Bool)? = nil,
+        isOnExternalPower: @escaping @Sendable () -> Bool = { BatteryPowerSource.current()?.isOnExternalPower ?? false },
         sleep: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) {
         self.agent = agent
         self.preferences = preferences
         self.registration = registration
         self.isSupportedSystem = isSupportedSystem
+        self.canReleaseOnThisSystem = canReleaseOnThisSystem ?? isSupportedSystem
+        self.isOnExternalPower = isOnExternalPower
         self.sleep = sleep
     }
 
@@ -82,8 +94,18 @@ public final class ChargeLimitController: ChargeLimitControlling, @unchecked Sen
         try lock.withLock {
             // Validate before touching anything: the caller's number is never trusted.
             guard ChargeLimitPolicy.isValid(percent) else { throw ChargeLimitFailure.invalidLimit }
-            guard isSupportedSystem(), agent.isSupported() else { throw ChargeLimitFailure.unsupported }
-            return percent == ChargeLimitPolicy.released ? try release() : try apply(percent)
+            if percent == ChargeLimitPolicy.released {
+                // Allowed on a later macOS too, so a limit set before an upgrade can be removed.
+                guard canReleaseOnThisSystem() else { throw ChargeLimitFailure.unsupported }
+                return try release()
+            }
+            guard isSupportedSystem() else { throw ChargeLimitFailure.unsupported }
+            switch agent.supportState() {
+            case true?: break
+            case false?: throw ChargeLimitFailure.unsupported
+            case nil: throw ChargeLimitFailure.unreadable
+            }
+            return try apply(percent)
         }
     }
 
@@ -94,25 +116,67 @@ public final class ChargeLimitController: ChargeLimitControlling, @unchecked Sen
 
     private func apply(_ limit: Int) throws -> ChargeLimitOutcome {
         let state = try agentState()
-        // The target goes in first. Enabling the agent on its own makes it register its
-        // 80% default for a moment, which drains a battery that sits above 80%.
-        try preferences.write(limit: limit)
-        if !state.enabled {
-            do { try agent.enable() }
-            catch { throw ChargeLimitFailure.notEnabled }
-            sleep(Self.agentSettleInterval)
+        do {
+            // The target goes in first. Enabling the agent on its own makes it register its
+            // 80% default for a moment, which drains a battery that sits above 80%.
             try preferences.write(limit: limit)
+            if !state.enabled {
+                do { try agent.enable() }
+                catch { throw ChargeLimitFailure.notEnabled }
+                sleep(Self.agentSettleInterval)
+                try preferences.write(limit: limit)
+            }
+            let saved = try preferences.read()
+            guard saved.featureEnabled == true, saved.limit == limit else { throw ChargeLimitFailure.notSaved }
+            // The saved number only records the request. The agent must report the target
+            // itself: a macOS that stopped reading this preference would otherwise leave its
+            // own default in force while this call reported success. Checked on wall power,
+            // where the agent has been seen to take a new target within milliseconds.
+            if isOnExternalPower(), agentReports(limit) == false { throw ChargeLimitFailure.notAdopted }
+        } catch {
+            undoFailedApply(previous: state)
+            throw error
         }
-        let saved = try preferences.read()
-        guard saved.featureEnabled == true, saved.limit == limit else { throw ChargeLimitFailure.notSaved }
         return isRegistered(limit) ? .applied : .pending
+    }
+
+    /// Whether the agent says the limit is on at this target. nil when the agent cannot be read,
+    /// which is not evidence either way.
+    private func agentReports(_ limit: Int) -> Bool? {
+        for attempt in 0..<Self.confirmationChecks {
+            if attempt > 0 { sleep(Self.confirmationInterval) }
+            // A read that fails has already waited out its own timeout; do not stack more.
+            guard let state = try? agent.limitState() else { return nil }
+            if state.enabled, state.limit == limit { return true }
+        }
+        return false
+    }
+
+    /// Puts the limit back as it was before a request that macOS did not take.
+    private func undoFailedApply(previous: ChargeAgentState) {
+        if previous.enabled {
+            // The earlier target, so the saved number and the agent agree again.
+            if (ChargeLimitPolicy.minimum...ChargeLimitPolicy.maximum).contains(previous.limit) {
+                try? preferences.write(limit: previous.limit)
+            }
+            return
+        }
+        // The limit was off. Do not leave one on that the user did not get to choose.
+        if (try? agent.limitState())?.enabled == true { try? agent.disable() }
+        // Whether or not the agent could be reached, the saved target must not stay below what
+        // System Settings can show, in case the limit comes on later.
+        if let stored = try? preferences.read().limit, stored < ChargeLimitPolicy.systemMinimum {
+            try? preferences.writeStoredLimit(ChargeLimitPolicy.systemMinimum)
+        }
     }
 
     /// powerd's registration is the only evidence that a target is enforced.
     private func isRegistered(_ limit: Int) -> Bool {
         for attempt in 0..<Self.confirmationChecks {
             if attempt > 0 { sleep(Self.confirmationInterval) }
-            if (try? registration.registration())?.confirmedManualLimit == limit { return true }
+            // An unreadable registration has already waited out its own timeout.
+            guard let current = try? registration.registration() else { return false }
+            if current.confirmedManualLimit == limit { return true }
         }
         return false
     }

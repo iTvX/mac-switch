@@ -45,9 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             softwareUpdates.start()
             // After an update: drop the old System Settings registration and let the installed
             // helper replace itself with the one in this build. Neither asks for a password.
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) { [weak self] in
                 SleepHelperClient.shared.removeLegacyRegistration()
-                SleepHelperClient.shared.updateInstalledHelperIfNeeded()
+                if case .failed = SleepHelperClient.shared.updateInstalledHelperIfNeeded() {
+                    DispatchQueue.main.async { self?.store.reportPrivilegedHelperUpdateFailed() }
+                }
             }
         }
 

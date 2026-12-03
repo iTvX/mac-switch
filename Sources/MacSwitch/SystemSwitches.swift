@@ -292,6 +292,8 @@ protocol SystemSwitchControlling: AnyObject, Sendable {
     func restoreNightShift(_ point: NightShiftRestorePoint, keepAwakeDuration: KeepAwakeDuration) -> SwitchOperationResult
     /// A level sets the macOS charge limit; nil releases it.
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult
+    /// False on a macOS where Charge Limit can only turn an existing limit off.
+    var chargeLimitAcceptsLevels: Bool { get }
     /// Whether the privileged helper used by Charge Limit and lid-closed Keep Awake is installed.
     var isPrivilegedHelperReady: Bool { get }
     /// Installs the helper behind one administrator password prompt. Blocks until answered.
@@ -304,6 +306,7 @@ extension SystemSwitchControlling {
     func setChargeLimit(_ level: Int?) -> SwitchOperationResult {
         set(.chargeLimit, enabled: level != nil, keepAwakeDuration: .indefinitely)
     }
+    var chargeLimitAcceptsLevels: Bool { true }
     var isPrivilegedHelperReady: Bool { true }
     func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult { .installed }
     func uninstallPrivilegedHelper(prompt: String) -> String? { nil }
@@ -559,6 +562,7 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
         )
     }
 
+    var chargeLimitAcceptsLevels: Bool { chargeLimit.acceptsLevels }
     var isPrivilegedHelperReady: Bool { SleepHelperClient.shared.isReady }
 
     func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult {

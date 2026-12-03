@@ -915,7 +915,7 @@ private struct ControlRow: View {
                             quickMenuKind = isQuickMenuPresented ? nil : .nightShift
                         }
                     }
-                } else if kind == .chargeLimit {
+                } else if kind == .chargeLimit, store.chargeLimitAcceptsLevels {
                     ChargeLimitLevelButton(store: store, isPresented: isQuickMenuPresented) {
                         withAnimation(.snappy(duration: 0.16)) {
                             quickMenuOpeningEventNumber = NSApp.currentEvent?.eventNumber
@@ -1662,6 +1662,8 @@ private struct ChargeLimitQuickOptions: View {
             .frame(height: 34)
         }
         .padding(.vertical, 4)
+        .disabled(!store.chargeLimitAcceptsLevels)
+        .opacity(store.chargeLimitAcceptsLevels ? 1 : 0.4)
     }
 
     private func stepButton(_ symbol: String, delta: Int, label: LocalizedStringKey) -> some View {
@@ -1908,7 +1910,8 @@ private enum ErrorFixRouter {
         if lowercased.contains("charge limit") {
             return ErrorRemediation(title: "Open Charge Limit", symbol: "battery.75percent")
         }
-        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access") {
+        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access")
+            || lowercased.contains("could not update its helper") {
             return ErrorRemediation(title: "Open Settings", symbol: "switch.2")
         }
         if lowercased.contains("automation") || lowercased.contains("apple events") {
@@ -1985,7 +1988,8 @@ private enum ErrorFixRouter {
             return
         }
         // Authorization starts from the Authorize button in Keep Awake settings.
-        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access") {
+        if lowercased.contains("keep awake needs one-time authorization") || lowercased.contains("set up keep awake access")
+            || lowercased.contains("could not update its helper") {
             openCustomize(.keepAwake, store: store)
             return
         }
@@ -6854,6 +6858,13 @@ private struct ChargeLimitPreferencesPanel: View {
                 message: snapshot.warning ?? "Charge Limit sets the macOS charge limit, including levels below the 80% that System Settings offers."
             )
 
+            if !store.chargeLimitAcceptsLevels {
+                Text(LocalizedStringKey(ChargeLimitStatus.releaseOnlyExplanation))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !helperReady {
                 // First, because nothing below works until the helper is allowed.
                 VStack(alignment: .leading, spacing: 8) {
@@ -6898,7 +6909,7 @@ private struct ChargeLimitPreferencesPanel: View {
                 )
                 .labelsHidden()
             }
-            .disabled(!snapshot.isAvailable)
+            .disabled(!snapshot.isAvailable || !store.chargeLimitAcceptsLevels)
 
             HStack(spacing: 10) {
                 Button {
@@ -6936,6 +6947,7 @@ private struct ChargeLimitPreferencesPanel: View {
                 // Looked up by its exact text: a literal percent sign is escaped in a LocalizedStringKey.
                 Text(verbatim: L10n.localizedResource("System Settings may show 0% while the limit is below 80%.", locale: locale))
                 Text("Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.")
+                Text("You can always change or remove the limit in System Settings > Battery > Charging.")
             }
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -6978,6 +6990,11 @@ private struct PrivilegedHelperStatusRow: View {
         HStack(spacing: 10) {
             Label(LocalizedStringKey(readyTitle), systemImage: "checkmark.shield")
                 .font(.system(size: 12))
+            if store.privilegedHelperNeedsUpdate {
+                Button("Update Helper") { store.installPrivilegedHelper(for: .keepAwake) }
+                    .controlSize(.small)
+                    .disabled(store.privilegedHelperInstalling)
+            }
             Button("Remove Helper") { store.uninstallPrivilegedHelper() }
                 .controlSize(.small)
                 .disabled(store.privilegedHelperInstalling)

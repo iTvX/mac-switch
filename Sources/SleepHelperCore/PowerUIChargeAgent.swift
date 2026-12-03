@@ -32,10 +32,13 @@ public final class PowerUIChargeAgent: ChargeAgentControlling, @unchecked Sendab
         let result = AgentResult<Answer<T>>()
         lock.withLock { outstanding += 1 }
         queue.async { [self] in
+            defer { lock.withLock { outstanding -= 1 } }
+            // The caller already gave up on this call, which was still waiting behind a stalled
+            // one. Running it now would change the limit after the request was reported failed.
+            guard !result.isAbandoned else { return }
             // Created once and kept: the client owns the XPC connection to the agent.
             if client == nil { client = MSChargeLimitClient(named: clientName) }
             let answer: Answer<T> = client.map { .value(body($0)) } ?? .noClient
-            lock.withLock { outstanding -= 1 }
             result.finish(answer)
         }
         return result.wait(timeout: timeout) ?? .timedOut
@@ -92,6 +95,9 @@ private final class AgentResult<T: Sendable>: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var value: T?
+    private var abandoned = false
+
+    var isAbandoned: Bool { lock.withLock { abandoned } }
 
     func finish(_ value: T?) {
         lock.withLock { self.value = value }
@@ -99,7 +105,10 @@ private final class AgentResult<T: Sendable>: @unchecked Sendable {
     }
 
     func wait(timeout: TimeInterval) -> T? {
-        guard semaphore.wait(timeout: .now() + timeout) == .success else { return nil }
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            lock.withLock { abandoned = true }
+            return nil
+        }
         return lock.withLock { value }
     }
 }

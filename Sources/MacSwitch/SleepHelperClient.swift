@@ -24,6 +24,13 @@ enum ChargeLimitRequestResult: Equatable, Sendable {
     case failure(String)
 }
 
+enum HelperUpdateOutcome: Equatable, Sendable {
+    /// The installed helper already matches this app, or is newer than it.
+    case notNeeded
+    case updated
+    case failed(String)
+}
+
 /// The one privileged helper serves both features; only the wording differs.
 enum HelperFeature: Sendable {
     case keepAwake
@@ -179,21 +186,44 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
     }
 
     /// After an app update, hands the bundled helper to the installed one, which checks it and
-    /// replaces itself. No password: the installed helper already runs as root.
-    func updateInstalledHelperIfNeeded() {
+    /// replaces itself. No password: the installed helper already runs as root. A failure is
+    /// returned so the app can offer the password install instead of keeping a stale helper.
+    @discardableResult
+    func updateInstalledHelperIfNeeded() -> HelperUpdateOutcome {
         guard serviceValidation == nil, signedTeam != nil, isReady,
               let installed = FileManager.default.contents(atPath: SleepHelperIdentity.installedExecutablePath),
               let bundled = FileManager.default.contents(atPath: bundledHelper.path),
-              installed != bundled else { return }
+              installed != bundled else { return .notNeeded }
         let path = bundledHelper.path
-        queue.sync {
+        let reply: (transport: String?, error: String?, replaced: Bool) = queue.sync {
             let result = SleepHelperReply()
-            _ = send(.keepAwake, result: result) { proxy in
-                proxy.updateHelper(fromBundledExecutable: path) { _, error in result.finish(error) }
+            let transport = send(.keepAwake, result: result) { proxy in
+                proxy.updateHelper(fromBundledExecutable: path) { replaced, error in
+                    result.finish(error, status: replaced ? 1 : 0)
+                }
             }
             // The helper restarts into the new build; the next request connects to it.
             discardConnection()
+            return (transport, result.error, result.status == 1)
         }
+        return Self.updateOutcome(
+            transportError: reply.transport,
+            helperError: reply.error,
+            replaced: reply.replaced,
+            installedMatchesBundled: FileManager.default.contents(atPath: SleepHelperIdentity.installedExecutablePath) == bundled
+        )
+    }
+
+    static func updateOutcome(transportError: String?, helperError: String?, replaced: Bool, installedMatchesBundled: Bool) -> HelperUpdateOutcome {
+        // The installed file is the evidence. The helper restarts right after replying, so a
+        // reply that got lost on the way does not mean the update failed.
+        if installedMatchesBundled { return .updated }
+        if let transportError { return .failed(transportError) }
+        if let helperError {
+            // An app older than the installed helper is not a fault: the newer helper stays.
+            return helperError == HelperMaintenanceFailure.older.message ? .notNeeded : .failed(helperError)
+        }
+        return replaced ? .failed("The helper was not replaced.") : .notNeeded
     }
 
     /// 1.1.21 to 1.1.25 registered the helper through SMAppService, which needed approval in

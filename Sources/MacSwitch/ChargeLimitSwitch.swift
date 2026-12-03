@@ -3,12 +3,34 @@ import Foundation
 import SleepHelperCore
 
 enum ChargeLimitSupport {
-    /// Offered only where the mechanism has been checked: Apple silicon notebooks on macOS 27.
-    static let isOfferedOnThisMac = ChargeLimitPolicy.isSupportedSystem(
+    enum Mode: Equatable, Sendable {
+        /// Any level can be set: Apple silicon notebooks on macOS 27, where the mechanism was checked.
+        case full
+        /// A later macOS. A limit that is on can be turned off; none can be set.
+        case releaseOnly
+        case unavailable
+    }
+
+    static func mode(majorVersion: Int, isAppleSilicon: Bool, hasInternalBattery: Bool, hasBeenUsed: Bool) -> Mode {
+        if ChargeLimitPolicy.isSupportedSystem(majorVersion: majorVersion, isAppleSilicon: isAppleSilicon, hasInternalBattery: hasInternalBattery) {
+            return .full
+        }
+        // Kept for someone who chose a level before upgrading macOS, so that limit can still be
+        // removed here. Anyone who never used Charge Limit does not see the row at all.
+        if hasBeenUsed, ChargeLimitPolicy.canRelease(majorVersion: majorVersion, isAppleSilicon: isAppleSilicon, hasInternalBattery: hasInternalBattery) {
+            return .releaseOnly
+        }
+        return .unavailable
+    }
+
+    static let modeOnThisMac = mode(
         majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         isAppleSilicon: ChargeLimitPolicy.isAppleSilicon,
-        hasInternalBattery: BatteryPowerSource.hasInternalBattery
+        hasInternalBattery: BatteryPowerSource.hasInternalBattery,
+        hasBeenUsed: UserDefaults.standard.object(forKey: ChargeLimitPreferences.levelKey) != nil
     )
+
+    static var isOfferedOnThisMac: Bool { modeOnThisMac != .unavailable }
 }
 
 enum ChargeLimitPreferences {
@@ -42,6 +64,10 @@ enum ChargeLimitStatus {
     static let unavailableMessage = "Charge limit status is unavailable"
     static let chargingToFull = "macOS is charging to full"
     static let optimizedChargingPause = "Paused by Optimized Battery Charging"
+    /// The agent says the limit is off, yet powerd still enforces one.
+    static let leftoverWarning = "Still enforced by macOS"
+    static let uncheckedSystemWarning = "Not checked on this macOS"
+    static let releaseOnlyExplanation = "Mac Switch has not been checked with this macOS version, so it can only turn the limit off. To set a limit, use System Settings > Battery > Charging."
 
     static func percent(_ level: Int) -> String { "\(level)%" }
 
@@ -53,7 +79,14 @@ enum ChargeLimitStatus {
         guard let agent = reading.agent else {
             return SwitchSnapshot(isOn: false, isAvailable: true, subtitle: nil, warning: unavailableMessage)
         }
-        guard agent.enabled else { return .off }
+        guard agent.enabled else {
+            // powerd can go on enforcing a target after the agent reports the limit off. Shown as
+            // on, so it stays visible and turning it off sends the release that withdraws it.
+            if reading.battery?.isOnExternalPower == true, let held = reading.registration?.manualLimits.min() {
+                return SwitchSnapshot(isOn: true, isAvailable: true, subtitle: "Limited to \(percent(held))", warning: leftoverWarning, level: held)
+            }
+            return .off
+        }
 
         let limit = agent.limit
         let level = percent(limit)
@@ -82,6 +115,19 @@ enum ChargeLimitStatus {
     }
 }
 
+extension ChargeLimitStatus {
+    /// On a macOS where setting a limit has not been checked: a limit that is on can be turned
+    /// off, and nothing else is offered.
+    static func releaseOnlySnapshot(for reading: ChargeLimitReading) -> SwitchSnapshot {
+        var snapshot = snapshot(for: reading)
+        guard snapshot.isOn else {
+            return SwitchSnapshot(isOn: false, isAvailable: false, subtitle: nil, warning: ChargeLimitFailure.unsupported.message)
+        }
+        if snapshot.warning == nil { snapshot.warning = uncheckedSystemWarning }
+        return snapshot
+    }
+}
+
 protocol ChargeLimitStateReading: Sendable {
     func read() -> ChargeLimitReading
 }
@@ -98,10 +144,14 @@ struct SystemChargeLimitStateReader: ChargeLimitStateReading {
         reading.isSupported = agent.supportState()
         guard reading.isSupported == true else { return reading }
         reading.agent = try? agent.limitState()
-        guard reading.agent?.enabled == true, reading.battery?.isOnExternalPower == true else { return reading }
+        // On battery powerd withdraws its registration, so there is nothing to read there.
+        guard let agentState = reading.agent, reading.battery?.isOnExternalPower == true else { return reading }
 
-        var state: UInt64 = 0
-        if MSNotifyReadState(Self.chargingToFullNotification, &state) == 0 { reading.isChargingToFull = state != 0 }
+        if agentState.enabled {
+            var state: UInt64 = 0
+            if MSNotifyReadState(Self.chargingToFullNotification, &state) == 0 { reading.isChargingToFull = state != 0 }
+        }
+        // Read with the limit off as well: a registration left behind is still a limit.
         let result = ProcessRunner.run("/usr/bin/pmset", ["-g", "battlimit"], timeout: 2, nullInput: true)
         if result.status == 0 { reading.registration = ChargeLimitRegistration.parse(result.output) }
         return reading
@@ -111,31 +161,40 @@ struct SystemChargeLimitStateReader: ChargeLimitStateReading {
 final class ChargeLimitSwitch: @unchecked Sendable {
     private let reader: any ChargeLimitStateReading
     private let requester: any ChargeLimitRequesting
-    private let isOffered: Bool
+    private let mode: ChargeLimitSupport.Mode
     private var tokens: [Int32] = []
 
     init(
         reader: any ChargeLimitStateReading = SystemChargeLimitStateReader(),
         requester: any ChargeLimitRequesting = SleepHelperClient.shared,
-        isOffered: Bool = ChargeLimitSupport.isOfferedOnThisMac
+        mode: ChargeLimitSupport.Mode = ChargeLimitSupport.modeOnThisMac
     ) {
         self.reader = reader
         self.requester = requester
-        self.isOffered = isOffered
+        self.mode = mode
     }
 
     deinit { tokens.forEach { _ = MSNotifyCancel($0) } }
 
+    /// Whether a level can be set here, as opposed to only turning a limit off.
+    var acceptsLevels: Bool { mode == .full }
+
     func snapshot() -> SwitchSnapshot {
-        guard isOffered else {
+        switch mode {
+        case .full: return ChargeLimitStatus.snapshot(for: reader.read())
+        case .releaseOnly: return ChargeLimitStatus.releaseOnlySnapshot(for: reader.read())
+        case .unavailable:
             return SwitchSnapshot(isOn: false, isAvailable: false, subtitle: nil, warning: ChargeLimitFailure.unsupported.message)
         }
-        return ChargeLimitStatus.snapshot(for: reader.read())
     }
 
     /// A level sets the limit; nil releases it. The helper validates the number again.
     func setLimit(_ level: Int?) -> String? {
-        guard isOffered else { return ChargeLimitFailure.unsupported.message }
+        switch mode {
+        case .unavailable: return ChargeLimitFailure.unsupported.message
+        case .releaseOnly where level != nil: return ChargeLimitStatus.releaseOnlyExplanation
+        case .full, .releaseOnly: break
+        }
         switch requester.setChargeLimit(level.map(ChargeLimitPolicy.clamped) ?? ChargeLimitPolicy.released) {
         case .success: return nil
         case .failure(let message): return message
@@ -144,7 +203,7 @@ final class ChargeLimitSwitch: @unchecked Sendable {
 
     /// macOS registers and withdraws the limit as power is connected and removed.
     func observeChanges(_ handler: @escaping @Sendable () -> Void) {
-        guard isOffered, tokens.isEmpty else { return }
+        guard mode != .unavailable, tokens.isEmpty else { return }
         for name in ["com.apple.system.powersources.source", SystemChargeLimitStateReader.chargingToFullNotification] {
             var token: Int32 = 0
             if MSNotifyRegisterDispatch(name, &token, .global(qos: .utility), { _ in handler() }) == 0 {

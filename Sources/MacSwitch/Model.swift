@@ -786,6 +786,15 @@ final class SwitchStore: ObservableObject {
     @Published private(set) var privilegedHelperInstalling = false
     /// Bumped when the helper is installed or removed, so settings panels re-read its state.
     @Published private(set) var privilegedHelperRevision = 0
+    /// The installed helper could not replace itself after an app update; the password install can.
+    @Published private(set) var privilegedHelperNeedsUpdate = false
+    private var privilegedHelperInstallCompletions: [@MainActor @Sendable (Bool) -> Void] = []
+    /// What to send once the helper is installed: a level, or nil to turn the limit off.
+    /// The outer nil means nothing is waiting.
+    private var chargeLimitRequestAwaitingHelper: Int?? = nil
+    nonisolated static let privilegedHelperUpdateFailedMessage = "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper."
+    /// False on a macOS where Charge Limit can only turn an existing limit off.
+    var chargeLimitAcceptsLevels: Bool { controller.chargeLimitAcceptsLevels }
     static let chargeLimitAuthorizationPrompt = "Enter your password to finish setup"
     private var chargeLimitFollowUpGeneration = 0
 
@@ -1099,6 +1108,7 @@ final class SwitchStore: ObservableObject {
     /// only the last value of a burst is sent, because macOS adopts each target slowly and
     /// competing requests can leave an older one in force.
     func setChargeLimitLevel(_ level: Int, debounced: Bool = false) {
+        guard chargeLimitAcceptsLevels else { return }
         let level = ChargeLimitPolicy.clamped(level)
         chargeLimitApplyWorkItem?.cancel()
         chargeLimitLevel = level
@@ -1127,6 +1137,8 @@ final class SwitchStore: ObservableObject {
     /// Installs the helper behind one password prompt, then calls back with whether it is ready.
     /// Closing the dialog is not an error; a failed install is reported.
     func installPrivilegedHelper(for feature: HelperFeature = .chargeLimit, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        // A second request while the dialog is open waits for the same answer instead of being dropped.
+        if let completion { privilegedHelperInstallCompletions.append(completion) }
         guard !privilegedHelperInstalling else { return }
         privilegedHelperInstalling = true
         refreshChargeLimitAuthorizationPrompt()
@@ -1143,9 +1155,20 @@ final class SwitchStore: ObservableObject {
                 self.privilegedHelperRevision += 1
                 self.refreshChargeLimitAuthorizationPrompt()
                 if case .failed(let message) = result { self.lastError = message }
-                completion?(result == .installed)
+                if result == .installed {
+                    self.privilegedHelperNeedsUpdate = false
+                    self.clearLastErrorIfHelperUpdateOwned()
+                }
+                let completions = self.privilegedHelperInstallCompletions
+                self.privilegedHelperInstallCompletions = []
+                completions.forEach { $0(result == .installed) }
             }
         }
+    }
+
+    func reportPrivilegedHelperUpdateFailed() {
+        privilegedHelperNeedsUpdate = true
+        lastError = Self.privilegedHelperUpdateFailedMessage
     }
 
     func uninstallPrivilegedHelper() {
@@ -1162,7 +1185,12 @@ final class SwitchStore: ObservableObject {
                 guard let self else { return }
                 self.privilegedHelperInstalling = false
                 self.privilegedHelperRevision += 1
+                self.privilegedHelperNeedsUpdate = false
                 if let error { self.lastError = error }
+                // Anything that asked for the helper while it was being removed gets its answer.
+                let completions = self.privilegedHelperInstallCompletions
+                self.privilegedHelperInstallCompletions = []
+                completions.forEach { $0(false) }
                 self.refreshAsync(.chargeLimit)
             }
         }
@@ -1170,12 +1198,26 @@ final class SwitchStore: ObservableObject {
 
     /// The first use of Charge Limit installs the helper, then sends the request that started it.
     private func beginChargeLimitAuthorization(thenApplying level: Int?) {
+        // A choice made while the password dialog is already open replaces the earlier one.
+        let alreadyWaiting = chargeLimitRequestAwaitingHelper != nil
+        chargeLimitRequestAwaitingHelper = .some(level)
+        guard !alreadyWaiting else { return }
         installPrivilegedHelper(for: .chargeLimit) { [weak self] installed in
-            guard let self, installed else {
-                self?.refreshAsync(.chargeLimit)
+            guard let self, let request = self.chargeLimitRequestAwaitingHelper else { return }
+            self.chargeLimitRequestAwaitingHelper = nil
+            let level = request
+            guard installed else {
+                self.chargeLimitEditPending = false
+                self.refreshAsync(.chargeLimit)
                 return
             }
+            // The level chosen before the dialog, not whatever macOS reported while it was open.
+            if let level {
+                self.chargeLimitLevel = level
+                ChargeLimitPreferences.store(level, in: self.defaults)
+            }
             self.set(.chargeLimit, enabled: level != nil)
+            if !self.actionsInProgress.contains(.chargeLimit) { self.chargeLimitEditPending = false }
         }
     }
 
@@ -2288,6 +2330,13 @@ final class SwitchStore: ObservableObject {
     }
 
     func set(_ kind: SwitchKind, enabled: Bool) {
+        if kind == .chargeLimit, !enabled {
+            // Turning the limit off outranks a level change still waiting to be sent, which
+            // would otherwise switch it back on a moment later.
+            chargeLimitApplyWorkItem?.cancel()
+            chargeLimitApplyWorkItem = nil
+            chargeLimitEditPending = false
+        }
         guard !isActionBusy(kind) else { return }
         guard ensureSwitchAvailable(kind) else { return }
         invalidatePendingSnapshot(for: kind)
@@ -2321,16 +2370,25 @@ final class SwitchStore: ObservableObject {
         guard isCurrentAction(kind, version: actionVersion) else { return }
         actionsInProgress.remove(kind)
         if kind == .chargeLimit {
-            if enabled, result.error == nil { chargeLimitAdoptionHold = Date().addingTimeInterval(10) }
-            chargeLimitEditPending = false
             if result.needsAuthorization {
                 // Not an error: the first use starts the one-time approval and finishes by itself.
+                // The chosen level is captured, and stays pending, before the system's own limit
+                // (which may already be on at another level) is shown again.
+                let requested = enabled ? chargeLimitLevel : nil
+                chargeLimitEditPending = true
                 snapshots[kind] = decoratedSnapshot(result.snapshot, for: kind)
                 clearLastErrorIfOwned(by: kind, failureTitle: Self.operationFailureTitle(for: kind, enabled: enabled))
-                beginChargeLimitAuthorization(thenApplying: enabled ? chargeLimitLevel : nil)
+                beginChargeLimitAuthorization(thenApplying: requested)
                 completePendingHideAfterDeactivation(for: kind, enabled: enabled, error: result.error)
                 return
             }
+            if enabled, result.error == nil {
+                chargeLimitAdoptionHold = Date().addingTimeInterval(10)
+                // Also the record that Charge Limit has been used here: after a macOS upgrade it
+                // keeps the row, so a limit turned on with the switch alone can still be removed.
+                ChargeLimitPreferences.store(chargeLimitLevel, in: defaults)
+            }
+            chargeLimitEditPending = false
         }
         if result.error == nil, kind == .doNotDisturb {
             updateDoNotDisturbExpiration(enabled: enabled)
@@ -3204,6 +3262,12 @@ final class SwitchStore: ObservableObject {
             lastError.hasPrefix("This shortcut is already used by") ||
             lastError == "Use at least two of Command, Option, or Control." ||
             lastError == "Choose a letter, number, or function key for the shortcut." {
+            self.lastError = nil
+        }
+    }
+
+    private func clearLastErrorIfHelperUpdateOwned() {
+        if lastError == Self.privilegedHelperUpdateFailedMessage {
             self.lastError = nil
         }
     }
