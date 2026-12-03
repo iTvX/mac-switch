@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import ServiceManagement
 import XCTest
 import SleepHelperCore
 @testable import MacSwitch
@@ -394,6 +395,14 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
         try await waitUntil { store.lastError == HelperFeature.chargeLimit.unsignedMessage }
         XCTAssertFalse(store.chargeLimitAuthorizationPending)
         XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
+    }
+
+    func testAHelperMacOSHasNoRecordOfIsRegisteredRatherThanAwaitingApproval() {
+        // macOS 27 reports a never-registered daemon as `.notFound`.
+        XCTAssertEqual(HelperServiceState(.notFound), .unregistered)
+        XCTAssertEqual(HelperServiceState(.notRegistered), .unregistered)
+        XCTAssertEqual(HelperServiceState(.requiresApproval), .awaitingApproval)
+        XCTAssertEqual(HelperServiceState(.enabled), .ready)
     }
 
     // MARK: Helper transport

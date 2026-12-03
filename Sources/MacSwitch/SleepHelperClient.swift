@@ -24,6 +24,24 @@ enum ChargeLimitRequestResult: Equatable, Sendable {
     case failure(String)
 }
 
+/// What macOS reports for the helper, reduced to what Mac Switch does about it.
+enum HelperServiceState: Equatable, Sendable {
+    case ready
+    case awaitingApproval
+    case unregistered
+
+    init(_ status: SMAppService.Status) {
+        switch status {
+        case .enabled: self = .ready
+        case .requiresApproval: self = .awaitingApproval
+        // A helper that was never registered is reported as `.notFound`, not `.notRegistered`.
+        // Treating only the latter as unregistered left nothing in Login Items to allow.
+        case .notRegistered, .notFound: self = .unregistered
+        @unknown default: self = .unregistered
+        }
+    }
+}
+
 /// The one privileged helper serves both features; only the wording differs.
 enum HelperFeature: Sendable {
     case keepAwake
@@ -121,7 +139,7 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
         connectionGeneration = nil
     }
     private var service: SMAppService { .daemon(plistName: SleepHelperIdentity.plistName) }
-    var isReady: Bool { service.status == .enabled }
+    var isReady: Bool { HelperServiceState(service.status) == .ready }
 
     func authorize(for feature: HelperFeature = .keepAwake) -> String? {
         queue.sync { prepare(allowRegistration: true, feature: feature) }
@@ -133,15 +151,15 @@ final class SleepHelperClient: LidSleepControlling, ChargeLimitRequesting, @unch
               SleepHelperIdentity.ownTeam() != nil else {
             return feature.unsignedMessage
         }
-        if service.status == .notRegistered, allowRegistration {
-            do { try service.register() }
-            catch {
-                if service.status != .requiresApproval && service.status != .enabled {
-                    return feature.registrationFailure(error.localizedDescription)
-                }
+        if allowRegistration, HelperServiceState(service.status) == .unregistered {
+            // Registering a daemon throws until the user allows it; the status says what happened.
+            var failure: String?
+            do { try service.register() } catch { failure = error.localizedDescription }
+            if HelperServiceState(service.status) == .unregistered {
+                return feature.registrationFailure(failure ?? "macOS did not add the helper to Login Items.")
             }
         }
-        guard service.status == .enabled else { return feature.approvalMessage }
+        guard HelperServiceState(service.status) == .ready else { return feature.approvalMessage }
         return nil
     }
 
