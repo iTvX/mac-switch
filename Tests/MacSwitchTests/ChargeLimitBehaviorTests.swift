@@ -366,43 +366,218 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
-    func testTheFirstUseStartsAuthorizationAndAppliesTheLevelOnceAllowed() async throws {
+    func testTheFirstUseInstallsTheHelperThenAppliesTheLevel() async throws {
         let controller = ChargeStoreController()
         controller.canChange = false
         let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
 
         store.setChargeLimitLevel(60)
-        try await waitUntil { store.chargeLimitAuthorizationPending && controller.authorizationRequests == 1 }
-        XCTAssertNil(store.lastError, "Needing the one-time approval is a step, not an error")
-        XCTAssertEqual(store.snapshots[.chargeLimit]?.warning, SwitchStore.chargeLimitAuthorizationPrompt)
-        XCTAssertTrue(controller.requests.isEmpty)
-
-        // The user allows the helper in System Settings; nothing else is clicked in Mac Switch.
-        controller.canChange = true
-        try await waitUntil(timeout: 8) { controller.requests == [60] && !store.isActionBusy(.chargeLimit) }
-        XCTAssertFalse(store.chargeLimitAuthorizationPending)
+        // One password prompt, then the level that was chosen; nothing else to click.
+        try await waitUntil { controller.requests == [60] && !store.isActionBusy(.chargeLimit) && !store.privilegedHelperInstalling }
+        XCTAssertEqual(controller.installRequests, [.chargeLimit])
+        XCTAssertNil(store.lastError, "Installing the helper is a step, not an error")
         XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
         XCTAssertEqual(store.snapshots[.chargeLimit]?.isOn, true)
+        XCTAssertFalse(controller.lastPrompt.isEmpty, "The password dialog explains why it is asking")
     }
 
     @MainActor
-    func testAFailedRegistrationIsReportedAndStopsWaiting() async throws {
+    func testClosingThePasswordDialogLeavesEverythingAsItWas() async throws {
         let controller = ChargeStoreController()
         controller.canChange = false
-        controller.authorizationError = HelperFeature.chargeLimit.unsignedMessage
+        controller.installResult = .canceled
         let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
         store.setChargeLimitLevel(60)
-        try await waitUntil { store.lastError == HelperFeature.chargeLimit.unsignedMessage }
-        XCTAssertFalse(store.chargeLimitAuthorizationPending)
+        try await waitUntil { controller.installRequests.count == 1 && !store.privilegedHelperInstalling }
+        try await waitUntil { !store.isActionBusy(.chargeLimit) }
+        XCTAssertTrue(controller.requests.isEmpty)
+        XCTAssertNil(store.lastError, "Closing the dialog is the user's choice, not a failure")
         XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
     }
 
-    func testAHelperMacOSHasNoRecordOfIsRegisteredRatherThanAwaitingApproval() {
-        // macOS 27 reports a never-registered daemon as `.notFound`.
-        XCTAssertEqual(HelperServiceState(.notFound), .unregistered)
-        XCTAssertEqual(HelperServiceState(.notRegistered), .unregistered)
-        XCTAssertEqual(HelperServiceState(.requiresApproval), .awaitingApproval)
-        XCTAssertEqual(HelperServiceState(.enabled), .ready)
+    @MainActor
+    func testAFailedInstallIsReported() async throws {
+        let controller = ChargeStoreController()
+        controller.canChange = false
+        controller.installResult = .failed(HelperFeature.chargeLimit.unsignedMessage)
+        let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        store.setChargeLimitLevel(60)
+        try await waitUntil { store.lastError == HelperFeature.chargeLimit.unsignedMessage }
+        XCTAssertFalse(store.privilegedHelperInstalling)
+        XCTAssertTrue(controller.requests.isEmpty)
+        XCTAssertNil(store.snapshots[.chargeLimit]?.warning)
+    }
+
+    @MainActor
+    func testLidClosedKeepAwakeInstallsTheHelperBeforeTurningOn() async throws {
+        let controller = ChargeStoreController()
+        controller.canChange = false
+        controller.installResult = .canceled
+        let store = SwitchStore(controller: controller, defaults: InMemoryUserDefaults(), enableRuntimeServices: false)
+        let initial = store.keepAwakeWhenLidClosed
+        if initial { store.setKeepAwakeWhenLidClosed(false) }
+
+        store.setKeepAwakeWhenLidClosed(true)
+        try await waitUntil { controller.installRequests == [.keepAwake] && !store.privilegedHelperInstalling }
+        XCTAssertFalse(store.keepAwakeWhenLidClosed, "Without the helper the mode stays off")
+
+        controller.installResult = .installed
+        store.setKeepAwakeWhenLidClosed(true)
+        try await waitUntil { store.keepAwakeWhenLidClosed }
+        XCTAssertEqual(controller.installRequests, [.keepAwake, .keepAwake])
+
+        // Installed now: later changes go straight through.
+        store.setKeepAwakeWhenLidClosed(false)
+        store.setKeepAwakeWhenLidClosed(true)
+        try await waitUntil { store.keepAwakeWhenLidClosed }
+        XCTAssertEqual(controller.installRequests.count, 2)
+    }
+
+    // MARK: Helper installation
+
+    func testOnlyANewerSignedHelperReplacesTheInstalledOne() {
+        let now = Date()
+        XCTAssertEqual(HelperUpdateDecision(installed: now, candidate: now.addingTimeInterval(60)), .replace)
+        XCTAssertEqual(HelperUpdateDecision(installed: now, candidate: now), .upToDate)
+        XCTAssertEqual(HelperUpdateDecision(installed: now, candidate: now.addingTimeInterval(-60)), .refuse,
+                       "An old app must not put an older helper back")
+        XCTAssertEqual(HelperUpdateDecision(installed: nil, candidate: now), .refuse)
+        XCTAssertEqual(HelperUpdateDecision(installed: now, candidate: nil), .refuse)
+    }
+
+    func testTheHelperOnlyCopiesFromInsideAnAppBundle() {
+        XCTAssertTrue(HelperSourcePath.isAcceptable("/Applications/Mac Switch.app/Contents/Helpers/MacSwitchSleepHelper"))
+        XCTAssertFalse(HelperSourcePath.isAcceptable("Mac Switch.app/Contents/Helpers/MacSwitchSleepHelper"))
+        XCTAssertFalse(HelperSourcePath.isAcceptable("/tmp/MacSwitchSleepHelper"))
+        XCTAssertFalse(HelperSourcePath.isAcceptable("/Applications/Mac Switch.app/Contents/Helpers/../../../../etc/MacSwitchSleepHelper"))
+        XCTAssertFalse(HelperSourcePath.isAcceptable("/Applications/../tmp/X.app/Contents/Helpers/MacSwitchSleepHelper"))
+    }
+
+    func testTheInstallScriptChecksTheCopyBeforeInstallingIt() throws {
+        let source = "/Applications/O'Brien's \"Mac Switch\".app/Contents/Helpers/MacSwitchSleepHelper"
+        let requirement = try XCTUnwrap(HelperCodeCheck.requirement(team: "AW54C93V4H"))
+        let script = PrivilegedHelperInstaller.script(source: source, requirement: requirement)
+
+        // Valid /bin/sh, without running anything.
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/bin/sh")
+        check.arguments = ["-n", "-c", script]
+        try check.run()
+        check.waitUntilExit()
+        XCTAssertEqual(check.terminationStatus, 0)
+
+        XCTAssertTrue(script.contains("SRC=" + PrivilegedHelperInstaller.shellQuoted(source)))
+        let copy = try XCTUnwrap(script.range(of: "-m 700 \"$SRC\" \"$TMP\""))
+        let verify = try XCTUnwrap(script.range(of: "/usr/bin/codesign --verify --strict -R \"=$REQ\" \"$TMP\""))
+        let install = try XCTUnwrap(script.range(of: "/bin/mv -f \"$TMP\" \"$DEST\""))
+        XCTAssertLessThan(copy.lowerBound, verify.lowerBound, "The root-only copy is what gets checked")
+        XCTAssertLessThan(verify.lowerBound, install.lowerBound, "Nothing is installed before the check")
+        XCTAssertTrue(script.hasPrefix("set -eu"), "Any failed step stops the install")
+        XCTAssertTrue(script.contains("TMP=$(/usr/bin/mktemp "), "A fresh temp file, never one the helper's own update uses")
+        XCTAssertTrue(script.contains("/bin/launchctl bootstrap system \"$PLIST\" || { /bin/rm -f \"$PLIST\" \"$DEST\"; exit 1; }"),
+                      "A helper launchd will not load is taken out again, so it never looks installed")
+        XCTAssertTrue(script.contains("<key>AssociatedBundleIdentifiers</key><array><string>com.maxyu.macswitch</string></array>"))
+        XCTAssertTrue(script.contains("DIR=" + PrivilegedHelperInstaller.shellQuoted(SleepHelperIdentity.installDirectory)))
+        XCTAssertTrue(script.contains("PLIST=" + PrivilegedHelperInstaller.shellQuoted(SleepHelperIdentity.launchDaemonPlistPath)))
+        XCTAssertFalse(script.contains("\n"), "One line, so the AppleScript literal needs no newline escapes")
+    }
+
+    func testTheAppleScriptLiteralCannotBeBrokenOutOf() {
+        let literal = PrivilegedHelperInstaller.appleScriptLiteral(#"a "quoted" \ value"#)
+        XCTAssertEqual(literal, #""a \"quoted\" \\ value""#)
+        let script = PrivilegedHelperInstaller.appleScript(shellScript: "echo \"x\"", prompt: "p")
+        XCTAssertEqual(script, #"do shell script "echo \"x\"" with prompt "p" with administrator privileges"#)
+    }
+
+    func testRemovalStopsTheHelperBeforeDeletingIt() throws {
+        let script = PrivilegedHelperInstaller.removalScript
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/bin/sh")
+        check.arguments = ["-n", "-c", script]
+        try check.run()
+        check.waitUntilExit()
+        XCTAssertEqual(check.terminationStatus, 0)
+        let bootout = try XCTUnwrap(script.range(of: "/bin/launchctl bootout \"system/$L\""))
+        let delete = try XCTUnwrap(script.range(of: "/bin/rm -f \"$PLIST\" \"$DEST\""))
+        XCTAssertLessThan(bootout.lowerBound, delete.lowerBound, "The helper gives lid sleep back before its files go")
+        XCTAssertFalse(PrivilegedHelperInstaller.disabledInSettingsMessage.lowercased().contains("charge limit"),
+                       "Its Fix button must open Login Items, not a feature's settings")
+        XCTAssertTrue(PrivilegedHelperInstaller.disabledInSettingsMessage.lowercased().contains("login item"))
+    }
+
+    func testAnUpdateRestartsTheHelperOnlyAfterReplying() throws {
+        let power = ChargeTestPower()
+        let maintenance = FakeMaintenance()
+        let exits = ExitRecorder()
+        let server = SleepHelperServer(
+            coordinator: try SleepLeaseCoordinator(power: power, recovery: ChargeTestRecovery()),
+            requirement: try currentProcessRequirement(),
+            maintenance: maintenance,
+            terminate: { exits.record($0) }
+        )
+        let listener = ChargeTestListener(server: server)
+        defer { listener.close() }
+        let client = SleepHelperClient(connectionFactory: { listener.connect() }, serviceValidation: { nil })
+        XCTAssertNil(client.setDisabled(true, until: nil))
+
+        let proxy = try helperProxy(listener)
+        let outcome = UpdateOutcome()
+        proxy.connection.resume()
+        defer { proxy.connection.invalidate() }
+        proxy.helper.updateHelper(fromBundledExecutable: "/Applications/Mac Switch.app/Contents/Helpers/MacSwitchSleepHelper") { outcome.set($0, $1) }
+        XCTAssertEqual(outcome.value?.replaced, true)
+        XCTAssertTrue(exits.codes.isEmpty, "The reply leaves before the process ends")
+        server.stopForUpdate() // Replacing the executable fires the watcher; the update decides when to exit.
+        let deadline = Date().addingTimeInterval(3)
+        while exits.codes.isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertEqual(exits.codes, [0], "Exactly one exit, then launchd starts the new build")
+        XCTAssertFalse(power.disabled, "Lid sleep goes back to macOS until the app reconnects")
+    }
+
+    private func helperProxy(_ listener: ChargeTestListener) throws -> (connection: NSXPCConnection, helper: any SleepHelperProtocol) {
+        let connection = listener.connect()
+        connection.remoteObjectInterface = NSXPCInterface(with: SleepHelperProtocol.self)
+        let proxy = try XCTUnwrap(connection.synchronousRemoteObjectProxyWithErrorHandler { error in
+            XCTFail("\(error)")
+        } as? any SleepHelperProtocol)
+        return (connection, proxy)
+    }
+
+    func testAnUpdateThatIsNotNeededKeepsTheHelperRunning() throws {
+        let maintenance = FakeMaintenance()
+        maintenance.replaceResult = .success(false)
+        let exits = ExitRecorder()
+        let server = SleepHelperServer(
+            coordinator: try SleepLeaseCoordinator(power: ChargeTestPower(), recovery: ChargeTestRecovery()),
+            requirement: try currentProcessRequirement(),
+            maintenance: maintenance,
+            terminate: { exits.record($0) }
+        )
+        let listener = ChargeTestListener(server: server)
+        defer { listener.close() }
+        let (connection, proxy) = try helperProxy(listener)
+        connection.resume()
+        defer { connection.invalidate() }
+        let path = "/Applications/Mac Switch.app/Contents/Helpers/MacSwitchSleepHelper"
+
+        let upToDate = UpdateOutcome()
+        proxy.updateHelper(fromBundledExecutable: path) { upToDate.set($0, $1) }
+        XCTAssertEqual(upToDate.value?.replaced, false)
+        XCTAssertNil(upToDate.value?.error)
+
+        maintenance.replaceResult = .failure(.older)
+        let refused = UpdateOutcome()
+        proxy.updateHelper(fromBundledExecutable: path) { refused.set($0, $1) }
+        XCTAssertEqual(refused.value?.replaced, false)
+        XCTAssertEqual(refused.value?.error, HelperMaintenanceFailure.older.message)
+
+        // The watcher fires during normal operation again once the attempt is over.
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertTrue(exits.codes.isEmpty)
+        server.stopForUpdate()
+        let deadline = Date().addingTimeInterval(3)
+        while exits.codes.isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertEqual(exits.codes, [0])
     }
 
     // MARK: Helper transport
@@ -444,7 +619,7 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(client.setChargeLimit(60), .failure(ChargeLimitFailure.unsupported.message))
     }
 
-    func testAnUnauthorizedHelperPointsToChargeLimitSettings() {
+    func testAMissingHelperPointsToChargeLimitSettings() {
         let client = SleepHelperClient(
             connectionFactory: { XCTFail("No connection is opened before authorization"); return NSXPCConnection() },
             serviceValidation: { SleepHelperClient.chargeLimitApprovalMessage }
@@ -470,13 +645,16 @@ final class ChargeLimitBehaviorTests: XCTestCase, @unchecked Sendable {
             "Charge Limit sets the macOS charge limit, including levels below the 80% that System Settings offers.",
             "Limit:", "Charge limit", "Decrease charge limit", "Increase charge limit",
             "Authorize Charge Limit", "Charge Limit access is ready",
-            "Authorize Charge Limit once in Login Items. Later changes do not request your password.",
-            "Allow Mac Switch in Login Items & Extensions to finish authorization.",
+            "Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again.",
+            "Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again.",
+            PrivilegedHelperInstaller.promptKey, PrivilegedHelperInstaller.removalPromptKey,
+            PrivilegedHelperInstaller.disabledInSettingsMessage, "Remove Helper",
+            "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it.",
             "Above the limit, the Mac runs on battery while plugged in until it reaches the limit.",
             "macOS occasionally charges to full to calibrate the battery, whatever the limit.",
             "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.",
             "System Settings may show 0% while the limit is below 80%.",
-            "Choose charge limit", "Charge Limit options", "Allow Mac Switch in Login Items",
+            "Choose charge limit", "Charge Limit options", "Enter your password to finish setup",
             "Use the Charge Limit options panel to choose the level macOS stops charging at."
         ]
         for failure in [ChargeLimitFailure.unsupported, .invalidLimit, .unreadable, .notSaved, .notEnabled, .notDisabled, .notReleased] {
@@ -620,20 +798,27 @@ private final class ChargeStoreController: SystemSwitchControlling, @unchecked S
     private var system = ChargeAgentState(limit: 80, enabled: false)
 
     private var allowed = true
-    private var authorizations = 0
-    private var registrationError: String?
+    private var installs: [HelperFeature] = []
+    private var nextInstall = HelperInstallResult.installed
+    private var prompt = ""
     var canChange: Bool {
         get { lock.withLock { allowed } }
         set { lock.withLock { allowed = newValue } }
     }
-    var authorizationError: String? {
-        get { lock.withLock { registrationError } }
-        set { lock.withLock { registrationError = newValue } }
+    var installResult: HelperInstallResult {
+        get { lock.withLock { nextInstall } }
+        set { lock.withLock { nextInstall = newValue } }
     }
-    var authorizationRequests: Int { lock.withLock { authorizations } }
-    var canChangeChargeLimit: Bool { canChange }
-    func beginChargeLimitAuthorization() -> String? {
-        lock.withLock { authorizations += 1; return registrationError }
+    var installRequests: [HelperFeature] { lock.withLock { installs } }
+    var lastPrompt: String { lock.withLock { prompt } }
+    var isPrivilegedHelperReady: Bool { canChange }
+    func installPrivilegedHelper(for feature: HelperFeature, prompt: String) -> HelperInstallResult {
+        lock.withLock {
+            installs.append(feature)
+            self.prompt = prompt
+            if nextInstall == .installed { allowed = true }
+            return nextInstall
+        }
     }
     var requests: [Int?] { lock.withLock { recorded } }
     func setSystem(limit: Int, enabled: Bool) { lock.withLock { system = ChargeAgentState(limit: limit, enabled: enabled) } }
@@ -668,6 +853,30 @@ private final class ChargeStoreController: SystemSwitchControlling, @unchecked S
         SwitchOperationResult(snapshot: .off, error: nil)
     }
     func prepareForTermination() {}
+}
+
+private final class FakeMaintenance: HelperMaintaining, @unchecked Sendable {
+    private let lock = NSLock()
+    private var nextReplace: Result<Bool, HelperMaintenanceFailure> = .success(true)
+    var replaceResult: Result<Bool, HelperMaintenanceFailure> {
+        get { lock.withLock { nextReplace } }
+        set { lock.withLock { nextReplace = newValue } }
+    }
+    func replace(withBundledExecutable path: String) throws -> Bool { try lock.withLock { nextReplace }.get() }
+}
+
+private final class UpdateOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: (replaced: Bool, error: String?)?
+    var value: (replaced: Bool, error: String?)? { lock.withLock { stored } }
+    func set(_ replaced: Bool, _ error: String?) { lock.withLock { stored = (replaced, error) } }
+}
+
+private final class ExitRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Int32] = []
+    var codes: [Int32] { lock.withLock { recorded } }
+    func record(_ code: Int32) { lock.withLock { recorded.append(code) } }
 }
 
 private final class ScriptedChargeController: ChargeLimitControlling, @unchecked Sendable {

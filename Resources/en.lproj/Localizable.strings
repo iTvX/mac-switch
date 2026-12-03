@@ -222,7 +222,6 @@
 
 /* Quiet dashboard and one-time Keep Awake access */
 "Checked when used" = "Checked when used";
-"Authorize Keep Awake once in Login Items. Later changes do not request your password." = "Authorize Keep Awake once in Login Items. Later changes do not request your password.";
 "Authorize Keep Awake" = "Authorize Keep Awake";
 "Keep Awake access is ready" = "Keep Awake access is ready";
 "Apply to current session" = "Apply to current session";
@@ -332,8 +331,6 @@
 "Increase charge limit" = "Increase charge limit";
 "Authorize Charge Limit" = "Authorize Charge Limit";
 "Charge Limit access is ready" = "Charge Limit access is ready";
-"Authorize Charge Limit once in Login Items. Later changes do not request your password." = "Authorize Charge Limit once in Login Items. Later changes do not request your password.";
-"Allow Mac Switch in Login Items & Extensions to finish authorization." = "Allow Mac Switch in Login Items & Extensions to finish authorization.";
 "Above the limit, the Mac runs on battery while plugged in until it reaches the limit." = "Above the limit, the Mac runs on battery while plugged in until it reaches the limit.";
 "macOS occasionally charges to full to calibrate the battery, whatever the limit." = "macOS occasionally charges to full to calibrate the battery, whatever the limit.";
 "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS." = "Turn the switch off before removing Mac Switch. Otherwise the limit stays in macOS.";
@@ -341,4 +338,11 @@
 "Choose charge limit" = "Choose charge limit";
 "Use the Charge Limit options panel to choose the level macOS stops charging at." = "Use the Charge Limit options panel to choose the level macOS stops charging at.";
 "Charge Limit options" = "Charge Limit options";
-"Allow Mac Switch in Login Items" = "Allow Mac Switch in Login Items";
+"Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again." = "Authorize Keep Awake once with your Mac password. Later changes and updates do not ask again.";
+"Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again." = "Authorize Charge Limit once with your Mac password. Later changes and updates do not ask again.";
+"Enter your password to finish setup" = "Enter your password to finish setup";
+"Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again." = "Mac Switch needs your password once to install its helper. Charge Limit and lid-closed Keep Awake use it, and later changes and updates do not ask again.";
+"Remove Helper" = "Remove Helper";
+"Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it." = "Removes the helper from this Mac. Charge Limit and lid-closed Keep Awake ask for your password again the next time they need it.";
+"Mac Switch needs your password to remove its helper." = "Mac Switch needs your password to remove its helper.";
+"The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again." = "The Mac Switch helper is turned off in Login Items & Extensions. Turn Mac Switch on there, then try again.";

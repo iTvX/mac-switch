@@ -7,12 +7,26 @@ import Security
     /// 50...99 sets the macOS charge limit; 100 releases it. The reply carries a
     /// `ChargeLimitOutcome` raw value, or a message when the request failed.
     func setChargeLimit(_ percent: Int, reply: @escaping (Int, String?) -> Void)
+    /// Replaces the installed helper with the copy bundled in the calling app, when that copy
+    /// is ours and newer. The helper restarts afterwards; the reply says whether it was replaced.
+    func updateHelper(fromBundledExecutable path: String, reply: @escaping (Bool, String?) -> Void)
 }
 
 public enum SleepHelperIdentity {
     public static let appIdentifier = "com.maxyu.macswitch"
+    /// Code-signing identifier of the helper executable.
     public static let serviceIdentifier = "com.maxyu.macswitch.sleep-helper"
-    public static let plistName = serviceIdentifier + ".plist"
+    /// launchd label and Mach service of the helper installed with the administrator password.
+    public static let launchLabel = "com.maxyu.macswitch.helper"
+    public static let machServiceName = launchLabel
+    public static let installDirectory = "/Library/PrivilegedHelperTools"
+    public static let installedExecutablePath = installDirectory + "/" + launchLabel
+    public static let launchDaemonPlistPath = "/Library/LaunchDaemons/" + launchLabel + ".plist"
+    /// Where the release build puts the helper inside Mac Switch.app.
+    public static let bundledExecutableRelativePath = "Contents/Helpers/MacSwitchSleepHelper"
+    /// Versions 1.1.21 to 1.1.25 registered the helper through SMAppService under this plist.
+    /// It stays in the app bundle only so that registration can be removed.
+    public static let legacyPlistName = serviceIdentifier + ".plist"
 
     public static func requirement(identifier: String, team: String) -> String? {
         guard [appIdentifier, serviceIdentifier].contains(identifier),
