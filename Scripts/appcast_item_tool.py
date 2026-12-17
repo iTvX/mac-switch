@@ -45,16 +45,15 @@ def find_item(channel, expected_url):
     raise SystemExit(f"Appcast is missing expected enclosure URL: {expected_url}")
 
 
-def validate_item(item, expected_url, expected_channel, expected_version=None):
+def validate_item(item, expected_url, expected_version=None):
     actual_url = item_url(item)
     actual_channel = item_channel(item)
     actual_version = item_version(item)
     if actual_url != expected_url:
         raise SystemExit(f"Expected enclosure URL {expected_url}, found {actual_url or '<missing>'}.")
-    if actual_channel != expected_channel:
-        expected_label = expected_channel or "<stable/default>"
-        actual_label = actual_channel or "<stable/default>"
-        raise SystemExit(f"Expected appcast channel {expected_label}, found {actual_label}.")
+    # Every release goes to every user: an item on a Sparkle channel would be hidden from them.
+    if actual_channel:
+        raise SystemExit(f"Expected an appcast item without sparkle:channel, found {actual_channel}.")
     if expected_version is not None and actual_version != expected_version:
         raise SystemExit(f"Expected sparkle:version {expected_version}, found {actual_version or '<missing>'}.")
     if not actual_version:
@@ -73,16 +72,14 @@ def command_merge(args):
     existing_channel = channel_element(existing_tree)
     incoming_channel = channel_element(incoming_tree)
     incoming_item = find_item(incoming_channel, args.expected_url)
-    validate_item(incoming_item, args.expected_url, args.expected_channel)
+    validate_item(incoming_item, args.expected_url)
 
     incoming_version = item_version(incoming_item)
-    incoming_channel_name = item_channel(incoming_item)
     for item in list(existing_channel.findall("item")):
         same_url = item_url(item) == args.expected_url
-        same_version_and_channel = (
-            item_version(item) == incoming_version and item_channel(item) == incoming_channel_name
-        )
-        if same_url or same_version_and_channel:
+        same_version = item_version(item) == incoming_version
+        # Items left over from the retired beta channel are dropped from the feed.
+        if same_url or same_version or item_channel(item):
             existing_channel.remove(item)
 
     insert_index = 0
@@ -98,13 +95,13 @@ def command_merge(args):
 def command_verify(args):
     tree = parse_appcast(args.appcast)
     item = find_item(channel_element(tree), args.expected_url)
-    validate_item(item, args.expected_url, args.expected_channel, args.expected_version)
+    validate_item(item, args.expected_url, args.expected_version)
 
 
 def command_version(args):
     tree = parse_appcast(args.appcast)
     item = find_item(channel_element(tree), args.expected_url)
-    validate_item(item, args.expected_url, args.expected_channel)
+    validate_item(item, args.expected_url)
     print(item_version(item))
 
 
@@ -149,20 +146,17 @@ def main():
     merge.add_argument("--incoming", required=True)
     merge.add_argument("--output", required=True)
     merge.add_argument("--expected-url", required=True)
-    merge.add_argument("--expected-channel", default="")
     merge.set_defaults(func=command_merge)
 
     verify = subparsers.add_parser("verify")
     verify.add_argument("--appcast", required=True)
     verify.add_argument("--expected-url", required=True)
-    verify.add_argument("--expected-channel", default="")
     verify.add_argument("--expected-version")
     verify.set_defaults(func=command_verify)
 
     version = subparsers.add_parser("version")
     version.add_argument("--appcast", required=True)
     version.add_argument("--expected-url", required=True)
-    version.add_argument("--expected-channel", default="")
     version.set_defaults(func=command_version)
 
     assert_newer = subparsers.add_parser("assert-newer")

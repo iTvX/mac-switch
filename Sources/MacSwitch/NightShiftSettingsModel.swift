@@ -4,7 +4,6 @@ import Foundation
 struct NightShiftPanelState: Sendable {
     var state: NightShiftState?
     var subtitle: String?
-    var keepsSwitchState: Bool
     var restoredCustomSchedule: NightShiftScheduleState
     var lastChange: NightShiftChangeRecord?
 }
@@ -12,7 +11,6 @@ struct NightShiftPanelState: Sendable {
 protocol NightShiftSettingsBackend: Sendable {
     func load() -> NightShiftPanelState
     func applySchedule(_ preset: NightShiftSchedulePreset, customSchedule: NightShiftScheduleState) -> String?
-    func setKeepsSwitchState(_ keep: Bool) -> String?
 }
 
 struct SystemNightShiftSettingsBackend: NightShiftSettingsBackend {
@@ -21,16 +19,12 @@ struct SystemNightShiftSettingsBackend: NightShiftSettingsBackend {
         return NightShiftPanelState(
             state: state,
             subtitle: state.flatMap(NightShiftPreferences.subtitle(for:)),
-            keepsSwitchState: NightShiftPreferences.keepsSwitchState,
             restoredCustomSchedule: NightShiftPreferences.restoredCustomSchedule,
             lastChange: NightShiftPreferences.lastChange
         )
     }
     func applySchedule(_ preset: NightShiftSchedulePreset, customSchedule: NightShiftScheduleState) -> String? {
         NightShiftPreferences.applySchedule(preset, customSchedule: customSchedule)
-    }
-    func setKeepsSwitchState(_ keep: Bool) -> String? {
-        NightShiftPreferences.setKeepsSwitchState(keep)
     }
 }
 
@@ -40,7 +34,6 @@ final class NightShiftSettingsModel: ObservableObject {
     @Published private(set) var preset: NightShiftSchedulePreset = .off
     @Published private(set) var customSchedule = NightShiftScheduleState.defaultSchedule
     @Published private(set) var customScheduleHasChanges = false
-    @Published private(set) var keepsSwitchState = false
     @Published private(set) var currentStatus: String?
     @Published private(set) var lastChange: NightShiftChangeRecord?
     @Published private(set) var isSupported: Bool?
@@ -95,12 +88,6 @@ final class NightShiftSettingsModel: ObservableObject {
         }
     }
 
-    func updateKeepsSwitchState(_ value: Bool) {
-        update(success: value ? "The switch now keeps Night Shift as set." : "The switch works like Control Center again.") {
-            $0.setKeepsSwitchState(value)
-        }
-    }
-
     private func update(success: String, operation: @escaping @Sendable (any NightShiftSettingsBackend) -> String?) {
         guard !isBusy, isSupported == true, let store else { return }
         let backend = backend
@@ -129,7 +116,6 @@ final class NightShiftSettingsModel: ObservableObject {
     }
 
     private func apply(_ latest: NightShiftPanelState, resetDraft: Bool) {
-        keepsSwitchState = latest.keepsSwitchState
         lastChange = latest.lastChange
         isSupported = latest.state?.isAvailable ?? false
         currentStatus = latest.subtitle

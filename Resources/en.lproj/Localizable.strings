@@ -14,7 +14,6 @@
 "Updates" = "Updates";
 "Check for Updates" = "Check for Updates";
 "Check" = "Check";
-"Update Channel" = "Update Channel";
 "Automatically Check" = "Automatically Check";
 "Download Updates in Background" = "Download Updates in Background";
 "Resources" = "Resources";
@@ -233,7 +232,6 @@
 "On until sunrise" = "On until sunrise";
 "Off until sunset" = "Off until sunset";
 "Always On" = "Always On";
-"Keep the switch as set" = "Keep the switch as set";
 "Last change" = "Last change";
 "External-display results vary by hardware." = "External-display results vary by hardware.";
 "From" = "From";
@@ -243,8 +241,6 @@
 "Night Shift will follow sunset and sunrise." = "Night Shift will follow sunset and sunrise.";
 "Night Shift will follow your custom schedule." = "Night Shift will follow your custom schedule.";
 "Night Shift stays on around the clock." = "Night Shift stays on around the clock.";
-"The switch now keeps Night Shift as set." = "The switch now keeps Night Shift as set.";
-"The switch works like Control Center again." = "The switch works like Control Center again.";
 "Changed by Mac Switch." = "Changed by Mac Switch.";
 "The macOS schedule turned Night Shift on." = "The macOS schedule turned Night Shift on.";
 "The macOS schedule turned Night Shift off." = "The macOS schedule turned Night Shift off.";
@@ -262,12 +258,12 @@
 "Enabled, but macOS is not applying Night Shift" = "Enabled, but macOS is not applying Night Shift";
 "Could not restore Night Shift after an earlier Mac Switch version disabled it." = "Could not restore Night Shift after an earlier Mac Switch version disabled it.";
 "macOS accepted the repair request, but Night Shift did not become available." = "macOS accepted the repair request, but Night Shift did not become available.";
-"The switch stays as you set it, whatever the schedule." = "The switch stays as you set it, whatever the schedule.";
+"The switch stays as you set it." = "The switch stays as you set it.";
 "Like Control Center, a change lasts until the next scheduled time." = "Like Control Center, a change lasts until the next scheduled time.";
 
 "Night Shift options" = "Night Shift options";
 
-"Choose a schedule and switch behavior" = "Choose a schedule and switch behavior";
+"Choose a schedule" = "Choose a schedule";
 
 "Close options" = "Close options";
 "Apply" = "Apply";

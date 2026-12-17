@@ -14,7 +14,6 @@
 "Updates" = "Actualizaciones";
 "Check for Updates" = "Buscar actualizaciones";
 "Check" = "Buscar";
-"Update Channel" = "Canal de actualización";
 "Automatically Check" = "Buscar automáticamente";
 "Download Updates in Background" = "Descargar actualizaciones en segundo plano";
 "Resources" = "Recursos";
@@ -233,7 +232,6 @@
 "On until sunrise" = "Activado hasta el amanecer";
 "Off until sunset" = "Desactivado hasta el atardecer";
 "Always On" = "Siempre activado";
-"Keep the switch as set" = "Mantener el interruptor como está";
 "Last change" = "Último cambio";
 "External-display results vary by hardware." = "Los resultados en pantallas externas varían según el hardware.";
 "From" = "Desde";
@@ -243,8 +241,6 @@
 "Night Shift will follow sunset and sunrise." = "Night Shift seguirá el atardecer y el amanecer.";
 "Night Shift will follow your custom schedule." = "Night Shift seguirá tu horario personalizado.";
 "Night Shift stays on around the clock." = "Night Shift permanece activado todo el día.";
-"The switch now keeps Night Shift as set." = "El interruptor ahora mantiene Night Shift como lo dejes.";
-"The switch works like Control Center again." = "El interruptor vuelve a funcionar como el Centro de control.";
 "Changed by Mac Switch." = "Cambiado por Mac Switch.";
 "The macOS schedule turned Night Shift on." = "El horario de macOS activó Night Shift.";
 "The macOS schedule turned Night Shift off." = "El horario de macOS desactivó Night Shift.";
@@ -262,12 +258,12 @@
 "Enabled, but macOS is not applying Night Shift" = "Activado, pero macOS no está aplicando Night Shift";
 "Could not restore Night Shift after an earlier Mac Switch version disabled it." = "No se pudo restaurar Night Shift después de que una versión anterior de Mac Switch lo desactivara.";
 "macOS accepted the repair request, but Night Shift did not become available." = "macOS aceptó la reparación, pero Night Shift no quedó disponible.";
-"The switch stays as you set it, whatever the schedule." = "El interruptor se queda como lo dejes, sea cual sea el horario.";
+"The switch stays as you set it." = "El interruptor se queda como lo dejes.";
 "Like Control Center, a change lasts until the next scheduled time." = "Como en el Centro de control, un cambio dura hasta la siguiente hora programada.";
 
 "Night Shift options" = "Opciones de Night Shift";
 
-"Choose a schedule and switch behavior" = "Elige el horario y el comportamiento del interruptor";
+"Choose a schedule" = "Elige el horario";
 
 "Close options" = "Cerrar opciones";
 "Apply" = "Aplicar";

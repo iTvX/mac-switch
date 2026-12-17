@@ -9,7 +9,6 @@ APPCAST_DIR="${APPCAST_DIR:-$BUILD_DIR/Appcast}"
 APPCAST_PATH="${APPCAST_PATH:-$APPCAST_DIR/appcast.xml}"
 UPDATE_ASSET_NAME="${UPDATE_ASSET_NAME:-Mac.Switch.zip}"
 APPCAST_EXISTING_URL="${APPCAST_EXISTING_URL:-}"
-APPCAST_CHANNEL="${APPCAST_CHANNEL:-}"
 APPCAST_MAXIMUM_VERSIONS="${APPCAST_MAXIMUM_VERSIONS:-0}"
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-com.maxyu.macswitch.sparkle}"
 SPARKLE_BIN_DIR="${SPARKLE_BIN_DIR:-$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin}"
@@ -70,10 +69,6 @@ GENERATE_ARGS=(
     -o "$GENERATED_APPCAST_PATH"
 )
 
-if [[ -n "$APPCAST_CHANNEL" ]]; then
-    GENERATE_ARGS+=(--channel "$APPCAST_CHANNEL")
-fi
-
 if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
     echo "SPARKLE_PRIVATE_KEY environment signing is no longer supported for release appcasts." >&2
     echo "Store the Sparkle signing key in the release Mac Keychain and use --account $SPARKLE_ACCOUNT." >&2
@@ -95,14 +90,12 @@ if [[ -s "$EXISTING_APPCAST_PATH" ]]; then
         --existing "$EXISTING_APPCAST_PATH" \
         --incoming "$GENERATED_APPCAST_PATH" \
         --output "$APPCAST_PATH" \
-        --expected-url "$expected_enclosure_url" \
-        --expected-channel "$APPCAST_CHANNEL"
+        --expected-url "$expected_enclosure_url"
 else
     cp "$GENERATED_APPCAST_PATH" "$APPCAST_PATH"
     "$ROOT_DIR/Scripts/appcast_item_tool.py" verify \
         --appcast "$APPCAST_PATH" \
-        --expected-url "$expected_enclosure_url" \
-        --expected-channel "$APPCAST_CHANNEL"
+        --expected-url "$expected_enclosure_url"
 fi
 
 test -s "$APPCAST_PATH"

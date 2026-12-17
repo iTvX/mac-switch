@@ -758,18 +758,18 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(releaseWorkflow.contains("\"Tests/**\""), "test-only changes should not trigger notarized app releases")
         XCTAssertFalse(releaseWorkflow.contains("environment: release"), "release workflow should not wait for manual environment approval")
         XCTAssertTrue(releaseWorkflow.contains("CFBundleShortVersionString"), "automatic release tags should use the app short version")
-        XCTAssertTrue(releaseWorkflow.contains("update_channel:"), "manual releases should choose a Sparkle update channel")
-        XCTAssertTrue(releaseWorkflow.contains("build_number:"), "manual releases should support paired stable/beta build numbers")
+        XCTAssertFalse(releaseWorkflow.contains("update_channel"), "every release goes to the one update feed")
+        XCTAssertFalse(releaseWorkflow.contains("prerelease"), "releases are not published as prereleases")
+        XCTAssertFalse(releaseWorkflow.lowercased().contains("beta"), "the beta channel is retired")
+        XCTAssertTrue(releaseWorkflow.contains("build_number:"), "manual releases should support a build number override")
         XCTAssertTrue(releaseWorkflow.contains("Build number must contain digits only"))
         XCTAssertTrue(releaseWorkflow.contains("BUILD_NUMBER: ${{ steps.release_tag.outputs.build_number }}"))
-        XCTAssertTrue(releaseWorkflow.contains("Beta channel releases must be marked as prerelease"), "beta channel releases should be prereleases")
         XCTAssertTrue(releaseWorkflow.contains("case \"$GITHUB_REF_NAME\" in"), "automatic release settings should be selected from the merged branch")
         XCTAssertFalse(releaseWorkflow.contains("beta-pr40-modes"), "the retired beta branch should not publish releases")
-        XCTAssertTrue(releaseWorkflow.contains("increment CFBundleShortVersionString before merging"), "reusing a beta version should fail before an existing release can be replaced")
-        XCTAssertTrue(releaseWorkflow.contains("Allowing beta prerelease tag $tag outside $default_branch"), "beta prereleases should support test-branch tags")
+        XCTAssertTrue(releaseWorkflow.contains("increment CFBundleShortVersionString before merging"), "reusing a version should fail before an existing release can be replaced")
+        XCTAssertTrue(releaseWorkflow.contains("Release tag $tag must point to a commit reachable from $default_branch"), "releases should only be cut from the default branch")
         XCTAssertTrue(releaseWorkflow.contains("echo \"create_tag=$create_tag\" >> \"$GITHUB_OUTPUT\""), "automatic releases should record whether the tag is generated")
-        XCTAssertTrue(releaseWorkflow.contains("echo \"update_channel=$update_channel\" >> \"$GITHUB_OUTPUT\""), "release job should pass the channel to appcast generation")
-        XCTAssertTrue(releaseWorkflow.contains("echo \"build_number=$build_number\" >> \"$GITHUB_OUTPUT\""), "release job should pass paired build numbers to the build script")
+        XCTAssertTrue(releaseWorkflow.contains("echo \"build_number=$build_number\" >> \"$GITHUB_OUTPUT\""), "release job should pass the build number to the build script")
         XCTAssertTrue(releaseWorkflow.contains("Publish generated release tag"), "automatic release tags should only be published after the app bundle is verified")
         XCTAssertTrue(releaseWorkflow.contains("if: steps.release_tag.outputs.create_tag == 'true'"), "manual releases should not recreate existing tags")
         XCTAssertTrue(releaseWorkflow.contains("git tag \"$RELEASE_TAG\" \"$GITHUB_SHA\""), "automatic release should tag the merged main commit")
@@ -876,11 +876,9 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(manager.contains("SPUUpdaterDelegate"))
         XCTAssertTrue(manager.contains("Bundle.main.object(forInfoDictionaryKey: \"SUFeedURL\")"))
         XCTAssertTrue(manager.contains("updaterDelegate: self"))
-        XCTAssertTrue(manager.contains("enum SoftwareUpdateChannel"))
-        XCTAssertTrue(manager.contains("@Published var updateChannel: SoftwareUpdateChannel"))
-        XCTAssertTrue(manager.contains("?? detectedBuildChannel"), "fresh beta installs should stay on the beta channel")
-        XCTAssertTrue(manager.contains("func allowedChannels(for updater: SPUUpdater) -> Set<String>"))
-        XCTAssertTrue(manager.contains("updateChannel.allowedSparkleChannels"))
+        XCTAssertFalse(manager.contains("SoftwareUpdateChannel"), "there is one update feed and no channel to choose")
+        XCTAssertFalse(manager.contains("allowedChannels"), "Sparkle's default offers only items without a channel")
+        XCTAssertTrue(manager.contains("removeObject(forKey: \"softwareUpdate.channel\")"), "a stored Beta choice should not outlive the channel")
         XCTAssertFalse(manager.contains("bestValidUpdate(in:"))
         XCTAssertFalse(manager.contains("versionComparator(for updater:"))
         XCTAssertFalse(manager.contains("ChannelSwitchVersionComparator"))
@@ -901,9 +899,8 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(aboutPreferencesSource.contains("SettingsGroup(\"Updates\")"))
         XCTAssertTrue(aboutPreferencesSource.contains("subtitle: updateCheckSubtitle"))
         XCTAssertTrue(aboutPreferencesSource.contains("softwareUpdates.checkForUpdates()"))
-        XCTAssertTrue(aboutPreferencesSource.contains("title: \"Update Channel\""))
-        XCTAssertTrue(aboutPreferencesSource.contains("SoftwareUpdateChannel.allCases"))
-        XCTAssertTrue(aboutPreferencesSource.contains("Picker(\"Update Channel\", selection: $softwareUpdates.updateChannel)"))
+        XCTAssertFalse(aboutPreferencesSource.contains("Update Channel"))
+        XCTAssertFalse(aboutPreferencesSource.contains("updateChannel"))
         XCTAssertFalse(aboutPreferencesSource.contains("Turn off the active mode before changing update channels."))
         XCTAssertFalse(aboutPreferencesSource.contains("softwareUpdates.hasPendingChannelSwitch"))
         XCTAssertTrue(aboutPreferencesSource.contains("automaticallyChecksForUpdates"))
@@ -931,9 +928,9 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(appcastScript.contains("--account \"$SPARKLE_ACCOUNT\""))
         XCTAssertTrue(appcastScript.contains("generate_appcast"))
         XCTAssertTrue(appcastScript.contains("APPCAST_EXISTING_URL"))
-        XCTAssertTrue(appcastScript.contains("APPCAST_CHANNEL"))
+        XCTAssertFalse(appcastScript.contains("CHANNEL"), "release items must not be published on a Sparkle channel")
+        XCTAssertFalse(appcastScript.contains("--channel"))
         XCTAssertTrue(appcastScript.contains("APPCAST_MAXIMUM_VERSIONS"))
-        XCTAssertTrue(appcastScript.contains("--channel \"$APPCAST_CHANNEL\""))
         XCTAssertTrue(appcastScript.contains("appcast_item_tool.py\" assert-newer"))
         XCTAssertTrue(appcastScript.contains("appcast_item_tool.py\" merge"))
         XCTAssertTrue(appcastScript.contains("Existing appcast could not be downloaded"))
@@ -955,7 +952,7 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: publishScriptURL.path))
         XCTAssertTrue(publishScript.contains("APPCAST_RELEASE_TAG=\"${APPCAST_RELEASE_TAG:-appcast}\""))
         XCTAssertTrue(publishScript.contains("APPCAST_EXPECTED_RELEASE_TAG"))
-        XCTAssertTrue(publishScript.contains("APPCAST_EXPECTED_CHANNEL"))
+        XCTAssertFalse(publishScript.contains("CHANNEL"))
         XCTAssertTrue(publishScript.contains("APPCAST_PUBLIC_URL"))
         XCTAssertTrue(publishScript.contains("GITHUB_REPOSITORY"))
         XCTAssertTrue(publishScript.contains("APPCAST_VERIFY_ATTEMPTS=\"${APPCAST_VERIFY_ATTEMPTS:-60}\""))
@@ -963,7 +960,6 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(publishScript.contains("expected_enclosure_url"))
         XCTAssertTrue(publishScript.contains("appcast_item_tool.py\" version"))
         XCTAssertTrue(publishScript.contains("appcast_item_tool.py\" verify"))
-        XCTAssertFalse(publishScript.contains("<sparkle:channel>$APPCAST_EXPECTED_CHANNEL</sparkle:channel>"))
         XCTAssertTrue(publishScript.contains("gh release upload \"$APPCAST_RELEASE_TAG\" \"$APPCAST_PATH\" --clobber"))
         XCTAssertTrue(publishScript.contains("curl -fsSL"))
         XCTAssertTrue(publishScript.contains("Public appcast did not match generated appcast"))
@@ -994,28 +990,33 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(views.contains("set: { value, _ in"), "custom Binding setters should use Swift 6's transaction-aware overload")
     }
 
-    func testAppcastItemToolRequiresMonotonicBuildsAndPreservesChannels() throws {
+    func testAppcastItemToolRequiresMonotonicBuildsAndDropsChannelItems() throws {
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: tempDir) }
 
-        let stableURL = "https://updates.example.invalid/v1.0.0-20260704131627/Mac.Switch.zip"
-        let betaURL = "https://updates.example.invalid/v1.0.0-beta.3/Mac.Switch.zip"
+        let previousURL = "https://updates.example.invalid/v1.0.0-20260704131627/Mac.Switch.zip"
+        let retiredURL = "https://updates.example.invalid/v1.0.0-beta.1/Mac.Switch.zip"
+        let releaseURL = "https://updates.example.invalid/v1.0.1-20260704131628/Mac.Switch.zip"
         let existing = tempDir.appendingPathComponent("existing.xml")
         let incoming = tempDir.appendingPathComponent("incoming.xml")
         let nonMonotonicIncoming = tempDir.appendingPathComponent("non-monotonic.xml")
+        let channelIncoming = tempDir.appendingPathComponent("channel.xml")
         let merged = tempDir.appendingPathComponent("merged.xml")
         try appcastXML(items: [
-            appcastItem(title: "1.0.0", version: "20260704131627", channel: nil, url: stableURL),
-            appcastItem(title: "1.0.0-beta.1", version: "20260704121536", channel: "beta", url: "https://updates.example.invalid/v1.0.0-beta.1/Mac.Switch.zip")
+            appcastItem(title: "1.0.0", version: "20260704131627", channel: nil, url: previousURL),
+            appcastItem(title: "1.0.0-beta.1", version: "20260704121536", channel: "beta", url: retiredURL)
         ]).write(to: existing, atomically: true, encoding: .utf8)
         try appcastXML(items: [
-            appcastItem(title: "1.0.0-beta.3", version: "20260704131628", channel: "beta", url: betaURL)
+            appcastItem(title: "1.0.1", version: "20260704131628", channel: nil, url: releaseURL)
         ]).write(to: incoming, atomically: true, encoding: .utf8)
         try appcastXML(items: [
-            appcastItem(title: "1.0.0-beta.4", version: "20260704131627", channel: "beta", url: betaURL)
+            appcastItem(title: "1.0.1", version: "20260704131627", channel: nil, url: releaseURL)
         ]).write(to: nonMonotonicIncoming, atomically: true, encoding: .utf8)
+        try appcastXML(items: [
+            appcastItem(title: "1.0.1", version: "20260704131628", channel: "beta", url: releaseURL)
+        ]).write(to: channelIncoming, atomically: true, encoding: .utf8)
 
         let tool = packageRoot.appendingPathComponent("Scripts/appcast_item_tool.py")
         let monotonicResult = try run("/usr/bin/python3", [
@@ -1023,7 +1024,7 @@ final class PackageSmokeTests: XCTestCase {
             "assert-newer",
             "--existing", existing.path,
             "--incoming", incoming.path,
-            "--expected-url", betaURL
+            "--expected-url", releaseURL
         ], timeout: 5)
         XCTAssertEqual(monotonicResult.status, 0, monotonicResult.combinedOutput)
 
@@ -1032,10 +1033,23 @@ final class PackageSmokeTests: XCTestCase {
             "assert-newer",
             "--existing", existing.path,
             "--incoming", nonMonotonicIncoming.path,
-            "--expected-url", betaURL
+            "--expected-url", releaseURL
         ], timeout: 5)
         XCTAssertNotEqual(rejectedResult.status, 0, rejectedResult.combinedOutput)
         XCTAssertTrue(rejectedResult.combinedOutput.contains("must be greater than the existing maximum"))
+
+        // An item on a channel would be hidden from every user, so it is never published.
+        let channelResult = try run("/usr/bin/python3", [
+            tool.path,
+            "merge",
+            "--existing", existing.path,
+            "--incoming", channelIncoming.path,
+            "--output", merged.path,
+            "--expected-url", releaseURL
+        ], timeout: 5)
+        XCTAssertNotEqual(channelResult.status, 0, channelResult.combinedOutput)
+        XCTAssertTrue(channelResult.combinedOutput.contains("without sparkle:channel"))
+        XCTAssertFalse(fileManager.fileExists(atPath: merged.path))
 
         let mergeResult = try run("/usr/bin/python3", [
             tool.path,
@@ -1043,35 +1057,27 @@ final class PackageSmokeTests: XCTestCase {
             "--existing", existing.path,
             "--incoming", incoming.path,
             "--output", merged.path,
-            "--expected-url", betaURL,
-            "--expected-channel", "beta"
+            "--expected-url", releaseURL
         ], timeout: 5)
 
         XCTAssertEqual(mergeResult.status, 0, mergeResult.combinedOutput)
         let mergedXML = try String(contentsOf: merged)
-        XCTAssertTrue(mergedXML.contains(stableURL))
-        XCTAssertTrue(mergedXML.contains(betaURL))
+        XCTAssertTrue(mergedXML.contains(previousURL))
+        XCTAssertTrue(mergedXML.contains(releaseURL))
         XCTAssertTrue(mergedXML.contains("<sparkle:version>20260704131628</sparkle:version>"))
-        XCTAssertTrue(mergedXML.contains("<sparkle:channel>beta</sparkle:channel>"))
+        XCTAssertFalse(mergedXML.contains(retiredURL), "items from the retired beta channel should leave the feed")
+        XCTAssertFalse(mergedXML.contains("sparkle:channel"))
 
-        let stableVerify = try run("/usr/bin/python3", [
-            tool.path,
-            "verify",
-            "--appcast", merged.path,
-            "--expected-url", stableURL,
-            "--expected-version", "20260704131627"
-        ], timeout: 5)
-        XCTAssertEqual(stableVerify.status, 0, stableVerify.combinedOutput)
-
-        let betaVerify = try run("/usr/bin/python3", [
-            tool.path,
-            "verify",
-            "--appcast", merged.path,
-            "--expected-url", betaURL,
-            "--expected-channel", "beta",
-            "--expected-version", "20260704131628"
-        ], timeout: 5)
-        XCTAssertEqual(betaVerify.status, 0, betaVerify.combinedOutput)
+        for (url, version) in [(previousURL, "20260704131627"), (releaseURL, "20260704131628")] {
+            let verify = try run("/usr/bin/python3", [
+                tool.path,
+                "verify",
+                "--appcast", merged.path,
+                "--expected-url", url,
+                "--expected-version", version
+            ], timeout: 5)
+            XCTAssertEqual(verify.status, 0, verify.combinedOutput)
+        }
     }
 
     func testSourceAvailableTreeDoesNotExposePrivateOrCompetitorReferences() throws {
