@@ -1029,7 +1029,6 @@ protocol NightShiftClientProtocol: AnyObject, Sendable {
     func readState() -> NightShiftState?
     func setActive(_ active: Bool) -> Bool
     func setEnabled(_ enabled: Bool) -> Bool
-    func setEnabledForSession(_ enabled: Bool) -> Bool
     func setScheduleMode(_ mode: NightShiftScheduleMode) -> Bool
     func setSchedule(_ schedule: NightShiftScheduleState) -> Bool
 }
@@ -1069,7 +1068,6 @@ private final class NightShiftCoreBrightnessClient: NightShiftClientProtocol, @u
     private typealias GetFloatFunction = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<Float>) -> ObjCBool
     private typealias GetBoolFunction = @convention(c) (AnyObject, Selector) -> ObjCBool
     private typealias SetBoolFunction = @convention(c) (AnyObject, Selector, ObjCBool) -> ObjCBool
-    private typealias SetEnabledWithOptionFunction = @convention(c) (AnyObject, Selector, ObjCBool, Int32) -> ObjCBool
     private typealias SetModeFunction = @convention(c) (AnyObject, Selector, Int32) -> ObjCBool
     private typealias SetScheduleFunction = @convention(c) (AnyObject, Selector, UnsafeRawPointer) -> ObjCBool
     private typealias SetStatusBlockFunction = @convention(c) (AnyObject, Selector, StatusNotificationBlock?) -> Void
@@ -1186,17 +1184,6 @@ private final class NightShiftCoreBrightnessClient: NightShiftClientProtocol, @u
 
     func setEnabled(_ enabled: Bool) -> Bool {
         callBooleanMethod("setEnabled:", value: enabled)
-    }
-
-    // Option 1 is a session override: corebrightnessd schedules no transitions while it is set
-    // and clears it after 30 minutes of display sleep.
-    func setEnabledForSession(_ enabled: Bool) -> Bool {
-        callLock.lock()
-        defer { callLock.unlock() }
-        guard let client,
-              let function = method(client, "setEnabled:withOption:", as: SetEnabledWithOptionFunction.self)
-        else { return false }
-        return function(client, NSSelectorFromString("setEnabled:withOption:"), ObjCBool(enabled), 1).boolValue
     }
 
     func setScheduleMode(_ mode: NightShiftScheduleMode) -> Bool {
@@ -1330,8 +1317,6 @@ final class NightShiftSwitch: @unchecked Sendable {
     private let observationLock = NSLock()
     private let observationQueue = DispatchQueue(label: "com.maxyu.macswitch.night-shift-observation", qos: .utility)
     private var observedState: NightShiftState?
-    private var wakeObserver: NSObjectProtocol?
-    private var appliedSessionOverride = false
     private var transactionDepth = 0
     private var localMutationDepth = 0
     private var localMutationGraceEnd: Date?
@@ -1354,7 +1339,6 @@ final class NightShiftSwitch: @unchecked Sendable {
             guard let self else { return }
             let initial = self.client.readState()
             self.observationLock.withLock { self.observedState = initial }
-            self.reconcileAlwaysOn()
         }
         client.onStatusChange = { [weak self] in
             guard let self else {
@@ -1363,28 +1347,13 @@ final class NightShiftSwitch: @unchecked Sendable {
             }
             self.observationQueue.async {
                 self.recordObservedChange()
-                self.reconcileAlwaysOn()
                 DispatchQueue.main.async(execute: handler)
-            }
-        }
-        // macOS drops the session override after a long display sleep; restore it on wake.
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.screensDidWakeNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            self?.observationQueue.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.reconcileAlwaysOn()
             }
         }
     }
 
     var currentState: NightShiftState? {
         client.readState()
-    }
-
-    var keepsSwitchState: Bool {
-        defaults.bool(forKey: NightShiftPreferenceKey.keepsSwitchState)
     }
 
     private(set) var scheduleBackup: NightShiftScheduleBackup? {
@@ -1422,15 +1391,22 @@ final class NightShiftSwitch: @unchecked Sendable {
         )
     }
 
-    /// The dashboard switch. By default it behaves like Control Center: macOS keeps the change
-    /// until the next scheduled time. With "Keep the switch as set", the schedule itself changes.
+    /// The dashboard switch. Under a schedule it behaves like Control Center: macOS keeps the
+    /// change until the next scheduled time. Under Always On it stays as set: off turns the
+    /// macOS schedule off, so nothing brings Night Shift back, and on brings Always On back.
     func setEnabled(_ enabled: Bool) -> String? {
         transaction {
-            guard keepsSwitchState else { return setTemporarilyEnabled(enabled) }
             guard let state = currentState else { return Self.notAvailableMessage }
             guard state.isAvailable else { return Self.notSupportedMessage }
-            saveScheduleBackupIfNeeded(from: state)
-            return hold(enabled)
+            let keptSwitchState = defaults.bool(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+            guard keptSwitchState || NightShiftAlwaysOn.isChosen(state) else {
+                return setTemporarilyEnabled(enabled)
+            }
+            let error = enabled ? enterAlwaysOn(from: state) : switchAlwaysOnOff(from: state)
+            if error == nil, keptSwitchState {
+                defaults.removeObject(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+            }
+            return error
         }
     }
 
@@ -1477,8 +1453,8 @@ final class NightShiftSwitch: @unchecked Sendable {
         }
     }
 
-    /// Keeps Night Shift on or off across scheduled times by changing the macOS schedule:
-    /// Always On for on, Off for off. Callers own restoring the previous schedule.
+    /// Keeps Night Shift on or off across scheduled times for a Mode by changing the macOS
+    /// schedule: Always On for on, Off for off. The Mode restores the previous schedule.
     func hold(_ enabled: Bool) -> String? {
         transaction {
             guard let state = currentState else { return Self.notAvailableMessage }
@@ -1501,32 +1477,67 @@ final class NightShiftSwitch: @unchecked Sendable {
             nightShiftLogger.notice(
                 "Request schedule preset=\(preset.rawValue, privacy: .public) from \(state.logDescription, privacy: .public)"
             )
-
-            if preset == .alwaysOn {
-                if !NightShiftAlwaysOn.isActive(state) {
-                    saveScheduleBackupIfNeeded(from: state)
-                }
-                return applyAlwaysOn()
+            let error = chooseSchedule(preset, customSchedule: customSchedule, from: state)
+            // A schedule chosen here is newer than the removed "Keep the switch as set".
+            if error == nil {
+                defaults.removeObject(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
             }
-
-            let mode: NightShiftScheduleMode
-            let times: NightShiftScheduleState?
-            switch preset {
-            case .custom:
-                mode = .custom
-                times = customSchedule
-            case .off, .sunsetToSunrise:
-                mode = preset == .off ? .off : .sunsetToSunrise
-                // macOS also uses the stored times with the schedule off, so leave Always On completely.
-                times = NightShiftAlwaysOn.matches(state.schedule) ? restoredCustomSchedule : nil
-            case .alwaysOn:
-                return nil
-            }
-            // An explicit schedule choice replaces the one saved for "Keep the switch as set".
-            let error = updateSchedule(mode: mode, schedule: times, from: state)
-            if error == nil { scheduleBackup = nil }
             return error
         }
+    }
+
+    private func chooseSchedule(
+        _ preset: NightShiftSchedulePreset,
+        customSchedule: NightShiftScheduleState,
+        from state: NightShiftState
+    ) -> String? {
+        if preset == .alwaysOn {
+            return enterAlwaysOn(from: state)
+        }
+
+        let mode: NightShiftScheduleMode
+        let times: NightShiftScheduleState?
+        switch preset {
+        case .custom:
+            mode = .custom
+            times = customSchedule
+        case .off, .sunsetToSunrise:
+            mode = preset == .off ? .off : .sunsetToSunrise
+            // macOS also uses the stored times with the schedule off, so leave Always On completely.
+            times = NightShiftAlwaysOn.matches(state.schedule) ? restoredCustomSchedule : nil
+        case .alwaysOn:
+            return nil
+        }
+        // An explicit schedule choice replaces the one saved while Always On was chosen.
+        let error = updateSchedule(mode: mode, schedule: times, from: state)
+        if let error { return error }
+        scheduleBackup = nil
+        // A mode change makes macOS follow the new schedule at once. New times in the same
+        // mode do not end a change made while Always On was on, so hand over to the schedule.
+        return mode == .custom && NightShiftAlwaysOn.isActive(state) ? followSchedule() : nil
+    }
+
+    /// Puts Night Shift in the state its schedule implies now. A temporary change to that
+    /// state ends exactly like the schedule.
+    private func followSchedule() -> String? {
+        guard let state = currentState,
+              let scheduled = NightShiftSchedulePlanner.scheduledState(
+                  mode: state.scheduleMode,
+                  schedule: state.schedule,
+                  sunTimes: state.sunTimes,
+                  at: now(),
+                  calendar: calendar()
+              )
+        else { return nil }
+        // Through 1.1.28 Always On also set a session override. macOS keeps it until the display
+        // has slept for half an hour, and until then it outranks the schedule in either state.
+        if state.override?.isSessionBound == true {
+            let released = performLocalMutation {
+                client.setEnabled(scheduled) && waitForState { $0.override?.isSessionBound != true }
+            }
+            return released ? nil : "Could not toggle Night Shift."
+        }
+        return NightShiftStatePolicy.reached(scheduled, state: state) ? nil : setTemporarilyEnabled(scheduled)
     }
 
     /// The custom times to show or restore when leaving Always On.
@@ -1535,19 +1546,6 @@ final class NightShiftSwitch: @unchecked Sendable {
             return .defaultSchedule
         }
         return saved
-    }
-
-    func setKeepsSwitchState(_ keep: Bool) -> String? {
-        transaction {
-            defaults.set(keep, forKey: NightShiftPreferenceKey.keepsSwitchState)
-            nightShiftLogger.notice("Keep switch state=\(keep, privacy: .public)")
-            guard let state = currentState, state.isAvailable else { return nil }
-            if keep {
-                saveScheduleBackupIfNeeded(from: state)
-                return hold(state.enabled)
-            }
-            return restoreScheduleBackup(from: state)
-        }
     }
 
     func captureRestorePoint() -> NightShiftRestorePoint? {
@@ -1575,72 +1573,47 @@ final class NightShiftSwitch: @unchecked Sendable {
                 let error = setTemporarilyEnabled(desired)
                 if let error { return error }
             }
-            reconcileAlwaysOn()
             return nil
         }
     }
 
-    /// Always On is a full-day custom schedule, which macOS still wraps around once a day by
-    /// fading out for a few minutes. While Always On is on, a session override keeps it on with
-    /// no scheduled transitions at all, so there is nothing to notice. Once the schedule is no
-    /// longer Always On, the override Mac Switch applied hands control back to the schedule.
-    func reconcileAlwaysOn() {
-        operationLock.withLock {
-            guard transactionDepth > 0 || defaults.data(forKey: NightShiftPreferenceKey.pendingRecovery) == nil else { return }
-            guard let state = currentState, state.isAvailable else { return }
-            let appliedByMacSwitch = observationLock.withLock { () -> Bool in
-                if state.override != .onForSession {
-                    appliedSessionOverride = false
-                }
-                return appliedSessionOverride
-            }
-            guard NightShiftAlwaysOn.isActive(state) else {
-                if appliedByMacSwitch {
-                    releaseSessionOverride(from: state)
-                }
-                return
-            }
-            guard NightShiftStatePolicy.reached(true, state: state),
-                  state.override == NightShiftOverride.none || state.override == .onUntilNextTransition
-            else { return }
-            let applied = performLocalMutation { client.setEnabledForSession(true) }
-            observationLock.withLock { appliedSessionOverride = applied }
-            nightShiftLogger.notice("Always On session override applied=\(applied, privacy: .public)")
+    /// Chooses Always On and turns Night Shift on, remembering the schedule it replaces.
+    private func enterAlwaysOn(from state: NightShiftState) -> String? {
+        if !NightShiftAlwaysOn.matches(state.schedule) {
+            saveScheduleBackup(from: state)
         }
+        return applyAlwaysOn()
     }
 
-    // A transition-bound change to the state the schedule implies ends exactly like the schedule.
-    private func releaseSessionOverride(from state: NightShiftState) {
-        guard state.override?.isSessionBound == true,
-              let scheduled = NightShiftSchedulePlanner.scheduledState(
-                  mode: state.scheduleMode,
-                  schedule: state.schedule,
-                  sunTimes: state.sunTimes,
-                  at: now(),
-                  calendar: calendar()
-              )
-        else { return }
-        let released = performLocalMutation {
-            client.setEnabled(scheduled) && waitForState { $0.override?.isSessionBound != true }
+    /// Off under Always On: the schedule goes off and the full-day times stay stored.
+    private func switchAlwaysOnOff(from state: NightShiftState) -> String? {
+        nightShiftLogger.notice("Always On switched off from \(state.logDescription, privacy: .public)")
+        var times: NightShiftScheduleState?
+        if !NightShiftAlwaysOn.matches(state.schedule) {
+            saveScheduleBackup(from: state)
+            times = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
         }
-        observationLock.withLock { appliedSessionOverride = false }
-        nightShiftLogger.notice("Session override released=\(released, privacy: .public) enabled=\(scheduled, privacy: .public)")
+        if state.scheduleMode != .off || times != nil {
+            let error = updateSchedule(mode: .off, schedule: times, from: state)
+            if let error { return error }
+        }
+        return setTemporarilyEnabled(false)
     }
 
     private func applyAlwaysOn() -> String? {
         guard let state = currentState, state.isAvailable else { return Self.notAvailableMessage }
-        // Keep an existing full-day schedule; the wrap-around time is an implementation detail.
         if !NightShiftAlwaysOn.isActive(state) {
-            let target = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+            // Keep existing full-day times; which minute the day wraps at is an implementation detail.
+            let target = NightShiftAlwaysOn.matches(state.schedule)
+                ? state.schedule
+                : NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
             let error = updateSchedule(mode: .custom, schedule: target, from: state)
             if let error { return error }
         }
         guard let updated = currentState else { return Self.notAvailableMessage }
         if !NightShiftStatePolicy.reached(true, state: updated) {
-            let error = setTemporarilyEnabled(true)
-            if let error { return error }
+            return setTemporarilyEnabled(true)
         }
-        reconcileAlwaysOn()
         return nil
     }
 
@@ -1660,10 +1633,6 @@ final class NightShiftSwitch: @unchecked Sendable {
             let reached = waitForState {
                 $0.scheduleMode == mode && (schedule == nil || $0.schedule == schedule)
             }
-            // A mode change clears overrides in corebrightnessd; a new schedule in the same mode does not.
-            if reached, let updated = currentState, !NightShiftAlwaysOn.isActive(updated) {
-                releaseSessionOverride(from: updated)
-            }
             if let final = currentState {
                 nightShiftLogger.notice("Schedule now \(final.logDescription, privacy: .public)")
             }
@@ -1671,22 +1640,10 @@ final class NightShiftSwitch: @unchecked Sendable {
         }
     }
 
-    private func saveScheduleBackupIfNeeded(from state: NightShiftState) {
-        guard scheduleBackup == nil, let mode = state.scheduleMode else { return }
+    /// Callers pass the user's own times, never full-day ones, so the newest copy is the right one.
+    private func saveScheduleBackup(from state: NightShiftState) {
+        guard let mode = state.scheduleMode else { return }
         scheduleBackup = NightShiftScheduleBackup(mode: mode, schedule: state.schedule)
-    }
-
-    private func restoreScheduleBackup(from state: NightShiftState) -> String? {
-        guard let backup = scheduleBackup else { return nil }
-        // Only undo schedules Mac Switch applied; a schedule changed elsewhere is the user's newer choice.
-        guard NightShiftAlwaysOn.isActive(state) || state.scheduleMode == .off else {
-            nightShiftLogger.notice("Kept schedule changed outside Mac Switch: \(state.logDescription, privacy: .public)")
-            scheduleBackup = nil
-            return nil
-        }
-        let error = updateSchedule(mode: backup.mode, schedule: backup.schedule, from: state)
-        if error == nil { scheduleBackup = nil }
-        return error
     }
 
     /// Persist before the first system write, and retain recovery data if rollback also fails.
@@ -1703,8 +1660,7 @@ final class NightShiftSwitch: @unchecked Sendable {
             guard let initial = currentState, initial.isAvailable,
                   let point = NightShiftRestorePoint(state: initial, now: now(), calendar: calendar())
             else { return Self.notAvailableMessage }
-            let recovery = NightShiftTransactionRecovery(point: point, active: initial.active, override: initial.override,
-                                                         backup: scheduleBackup, keepsSwitchState: keepsSwitchState)
+            let recovery = NightShiftTransactionRecovery(point: point, active: initial.active, backup: scheduleBackup)
             encode(recovery, forKey: NightShiftPreferenceKey.pendingRecovery)
             guard defaults.synchronize() else { return "Could not save Night Shift recovery data. Retry the operation." }
             transactionDepth += 1
@@ -1721,7 +1677,6 @@ final class NightShiftSwitch: @unchecked Sendable {
 
     private func restoreTransaction(_ recovery: NightShiftTransactionRecovery) -> Bool {
         scheduleBackup = recovery.backup
-        defaults.set(recovery.keepsSwitchState, forKey: NightShiftPreferenceKey.keepsSwitchState)
         guard let state = currentState, state.isAvailable, let mode = recovery.point.mode else { return false }
         return performLocalMutation {
             if state.schedule != recovery.point.schedule, !client.setSchedule(recovery.point.schedule) { return false }
@@ -1729,11 +1684,7 @@ final class NightShiftSwitch: @unchecked Sendable {
             if state.active != recovery.active, !client.setActive(recovery.active) { return false }
             guard let restored = currentState else { return false }
             let target = recovery.point.desiredState(sunTimes: restored.sunTimes, at: now(), calendar: calendar())
-            if recovery.override?.isSessionBound == true {
-                if restored.enabled != target || restored.override != recovery.override {
-                    guard client.setEnabledForSession(target) else { return false }
-                }
-            } else if restored.enabled != target || restored.override?.isSessionBound == true {
+            if restored.enabled != target {
                 guard client.setEnabled(target) else { return false }
             }
             return waitForState { $0.scheduleMode == mode && $0.schedule == recovery.point.schedule
@@ -1809,10 +1760,6 @@ enum NightShiftPreferences {
         NightShiftSwitch.shared.currentState
     }
 
-    static var keepsSwitchState: Bool {
-        NightShiftSwitch.shared.keepsSwitchState
-    }
-
     static var restoredCustomSchedule: NightShiftScheduleState {
         NightShiftSwitch.shared.restoredCustomSchedule
     }
@@ -1827,10 +1774,6 @@ enum NightShiftPreferences {
 
     static func applySchedule(_ preset: NightShiftSchedulePreset, customSchedule: NightShiftScheduleState) -> String? {
         NightShiftSwitch.shared.applySchedule(preset, customSchedule: customSchedule)
-    }
-
-    static func setKeepsSwitchState(_ keep: Bool) -> String? {
-        NightShiftSwitch.shared.setKeepsSwitchState(keep)
     }
 }
 

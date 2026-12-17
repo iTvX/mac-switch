@@ -61,7 +61,10 @@ enum NightShiftSchedulePreset: String, CaseIterable, Identifiable, Sendable {
             return .sunsetToSunrise
         case .custom:
             return NightShiftAlwaysOn.matches(schedule) ? .alwaysOn : .custom
-        case .off, .none:
+        case .off:
+            // Always On with the switch off: see NightShiftAlwaysOn.
+            return NightShiftAlwaysOn.matches(schedule) ? .alwaysOn : .off
+        case .none:
             return .off
         }
     }
@@ -69,6 +72,12 @@ enum NightShiftSchedulePreset: String, CaseIterable, Identifiable, Sendable {
 
 /// Always On is the native macOS way to keep Night Shift on: a custom schedule that covers
 /// the whole day except one minute. An empty gap would mean a night of zero length (always off).
+/// macOS still turns Night Shift off and on again around that minute once a day.
+///
+/// With Always On the dashboard switch stays as set, because the only scheduled time is that
+/// internal minute. Off turns the macOS schedule off, so nothing brings Night Shift back, and
+/// leaves the full-day times stored: they are how the next switch-on, and the options panel,
+/// know the choice is still Always On. Choosing Off in the panel puts ordinary times back.
 enum NightShiftAlwaysOn {
     static let defaultResumeTime = TimeOfDay(hour: 5, minute: 0)
 
@@ -82,6 +91,11 @@ enum NightShiftAlwaysOn {
 
     static func isActive(_ state: NightShiftState) -> Bool {
         state.scheduleMode == .custom && matches(state.schedule)
+    }
+
+    /// Always On is the chosen schedule, whether the switch is on or off.
+    static func isChosen(_ state: NightShiftState) -> Bool {
+        NightShiftSchedulePreset.current(mode: state.scheduleMode, schedule: state.schedule) == .alwaysOn
     }
 }
 
@@ -261,14 +275,10 @@ struct NightShiftRestorePoint: Codable, Equatable, Sendable {
     }
 }
 
-/// The user's own schedule, saved while Mac Switch keeps the switch as set.
+/// The user's own schedule, saved while Always On replaces it.
 struct NightShiftScheduleBackup: Codable, Equatable, Sendable {
     var modeRawValue: Int32
     var schedule: NightShiftScheduleState
-
-    var mode: NightShiftScheduleMode {
-        NightShiftScheduleMode(rawValue: modeRawValue) ?? .off
-    }
 
     init(mode: NightShiftScheduleMode, schedule: NightShiftScheduleState) {
         self.modeRawValue = mode.rawValue
@@ -355,14 +365,14 @@ enum NightShiftChangeClassifier {
 struct NightShiftTransactionRecovery: Codable, Sendable {
     let point: NightShiftRestorePoint
     let active: Bool
-    let override: NightShiftOverride?
     let backup: NightShiftScheduleBackup?
-    let keepsSwitchState: Bool
 }
 
 enum NightShiftPreferenceKey {
     static let pendingRecovery = "nightShift.pendingRecovery.v1"
-    static let keepsSwitchState = "nightShift.keepsSwitchState"
+    /// Set by "Keep the switch as set" through 1.1.28. Always On now does what that option did;
+    /// the key only lets the first switch after updating carry the old choice over.
+    static let legacyKeepsSwitchState = "nightShift.keepsSwitchState"
     static let scheduleBackup = "nightShift.scheduleBackup"
     static let lastChange = "nightShift.lastChange"
 }

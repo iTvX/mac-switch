@@ -9,7 +9,6 @@ APPCAST_RELEASE_NOTES="${APPCAST_RELEASE_NOTES:-Stable Sparkle appcast feed for 
 APPCAST_PUBLIC_URL="${APPCAST_PUBLIC_URL:-}"
 APPCAST_EXPECTED_RELEASE_TAG="${APPCAST_EXPECTED_RELEASE_TAG:-}"
 APPCAST_EXPECTED_ASSET_NAME="${APPCAST_EXPECTED_ASSET_NAME:-Mac.Switch.zip}"
-APPCAST_EXPECTED_CHANNEL="${APPCAST_EXPECTED_CHANNEL:-}"
 APPCAST_VERIFY_ATTEMPTS="${APPCAST_VERIFY_ATTEMPTS:-60}"
 APPCAST_VERIFY_DELAY_SECONDS="${APPCAST_VERIFY_DELAY_SECONDS:-5}"
 
@@ -44,8 +43,7 @@ fi
 
 expected_appcast_version="$("$ROOT_DIR/Scripts/appcast_item_tool.py" version \
     --appcast "$APPCAST_PATH" \
-    --expected-url "$expected_enclosure_url" \
-    --expected-channel "$APPCAST_EXPECTED_CHANNEL")"
+    --expected-url "$expected_enclosure_url")"
 
 if ! gh release view "$APPCAST_RELEASE_TAG" >/dev/null 2>&1; then
     if ! git rev-parse -q --verify "refs/tags/$APPCAST_RELEASE_TAG" >/dev/null; then
@@ -73,7 +71,6 @@ for attempt in $(seq 1 "$APPCAST_VERIFY_ATTEMPTS"); do
     if "$ROOT_DIR/Scripts/appcast_item_tool.py" verify \
         --appcast "$remote_appcast_path" \
         --expected-url "$expected_enclosure_url" \
-        --expected-channel "$APPCAST_EXPECTED_CHANNEL" \
         --expected-version "$expected_appcast_version"; then
         rm -f "$remote_appcast_path"
         echo "Verified public appcast feed: $APPCAST_PUBLIC_URL"
@@ -89,7 +86,4 @@ done
 
 echo "Public appcast did not match generated appcast at $APPCAST_PUBLIC_URL." >&2
 echo "Expected sparkle:version $expected_appcast_version and enclosure $expected_enclosure_url." >&2
-if [[ -n "$APPCAST_EXPECTED_CHANNEL" ]]; then
-    echo "Expected sparkle:channel $APPCAST_EXPECTED_CHANNEL." >&2
-fi
 exit 1

@@ -14,7 +14,6 @@
 "Updates" = "アップデート";
 "Check for Updates" = "アップデートを確認";
 "Check" = "確認";
-"Update Channel" = "アップデートチャンネル";
 "Automatically Check" = "自動的に確認";
 "Download Updates in Background" = "バックグラウンドでダウンロード";
 "Resources" = "リソース";
@@ -233,7 +232,6 @@
 "On until sunrise" = "日の出までオン";
 "Off until sunset" = "日の入りまでオフ";
 "Always On" = "常にオン";
-"Keep the switch as set" = "スイッチの設定を維持";
 "Last change" = "最後の変更";
 "External-display results vary by hardware." = "外部ディスプレイでの結果はハードウェアによって異なります。";
 "From" = "開始";
@@ -243,8 +241,6 @@
 "Night Shift will follow sunset and sunrise." = "Night Shiftは日の入りと日の出に合わせて動作します。";
 "Night Shift will follow your custom schedule." = "Night Shiftはカスタムスケジュールに従って動作します。";
 "Night Shift stays on around the clock." = "Night Shiftは終日オンのままになります。";
-"The switch now keeps Night Shift as set." = "スイッチはNight Shiftの設定を維持するようになりました。";
-"The switch works like Control Center again." = "スイッチはコントロールセンターと同じ動作に戻りました。";
 "Changed by Mac Switch." = "Mac Switchによって変更されました。";
 "The macOS schedule turned Night Shift on." = "macOSのスケジュールがNight Shiftをオンにしました。";
 "The macOS schedule turned Night Shift off." = "macOSのスケジュールがNight Shiftをオフにしました。";
@@ -262,12 +258,12 @@
 "Enabled, but macOS is not applying Night Shift" = "有効ですが、macOSがNight Shiftを適用していません";
 "Could not restore Night Shift after an earlier Mac Switch version disabled it." = "以前のバージョンのMac Switchが無効にしたNight Shiftを復元できませんでした。";
 "macOS accepted the repair request, but Night Shift did not become available." = "macOSは修復要求を受け入れましたが、Night Shiftは使用可能になりませんでした。";
-"The switch stays as you set it, whatever the schedule." = "スイッチはスケジュールに関係なく設定したままになります。";
+"The switch stays as you set it." = "スイッチは設定したままになります。";
 "Like Control Center, a change lasts until the next scheduled time." = "コントロールセンターと同じく、変更は次のスケジュール時刻まで続きます。";
 
 "Night Shift options" = "Night Shift のオプション";
 
-"Choose a schedule and switch behavior" = "スケジュールとスイッチの動作を選択";
+"Choose a schedule" = "スケジュールを選択";
 
 "Close options" = "オプションを閉じる";
 "Apply" = "適用";

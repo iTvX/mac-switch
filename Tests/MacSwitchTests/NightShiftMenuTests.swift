@@ -28,7 +28,7 @@ final class NightShiftMenuTests: XCTestCase {
         model.applyPreset(.alwaysOn)
         XCTAssertTrue(store.isActionBusy(.nightShift))
         store.toggle(.nightShift)
-        model.updateKeepsSwitchState(true)
+        model.applyPreset(.off)
         XCTAssertEqual(controller.toggleCount, 0)
         backend.gate?.signal()
         try await settle(model)
@@ -70,10 +70,21 @@ final class NightShiftMenuTests: XCTestCase {
         XCTAssertEqual(model.customSchedule.start, TimeOfDay(hour: 20, minute: 45))
         XCTAssertFalse(store.isActionBusy(.nightShift))
         backend.error = nil
-        model.updateKeepsSwitchState(true)
+        model.applyPreset(.alwaysOn)
         try await settle(model)
-        XCTAssertTrue(model.keepsSwitchState)
+        XCTAssertEqual(model.preset, .alwaysOn)
         XCTAssertFalse(model.hasError)
+    }
+
+    func testAlwaysOnStaysSelectedWhileItsSwitchIsOff() async throws {
+        let (_, model, backend) = fixture()
+        let saved = NightShiftScheduleState(start: TimeOfDay(hour: 21, minute: 0), end: TimeOfDay(hour: 6, minute: 30))
+        backend.showAlwaysOnSwitchedOff(restoring: saved)
+        model.refresh()
+        try await settle(model)
+        XCTAssertEqual(model.preset, .alwaysOn)
+        XCTAssertEqual(model.customSchedule, saved, "Custom should offer the user's own times, not the full-day ones")
+        XCTAssertEqual(backend.operations, [])
     }
 
     func testUnavailableDisplayDoesNotAcceptSettingsChanges() async throws {
@@ -82,7 +93,6 @@ final class NightShiftMenuTests: XCTestCase {
         model.refresh()
         try await settle(model)
         model.applyPreset(.alwaysOn)
-        model.updateKeepsSwitchState(true)
         XCTAssertEqual(model.isSupported, false)
         XCTAssertEqual(backend.operations, [])
         XCTAssertFalse(store.isActionBusy(.nightShift))
@@ -145,7 +155,7 @@ private final class NightMenuBackend: NightShiftSettingsBackend, @unchecked Send
         state: NightShiftState(active: true, enabled: true, sunSchedulePermitted: true,
                               scheduleMode: .custom, schedule: .defaultSchedule, disableFlags: 0,
                               available: true, supported: true, strength: 0.5, correlatedColorTemperature: 4100),
-        subtitle: "On until 07:00", keepsSwitchState: false, restoredCustomSchedule: .defaultSchedule, lastChange: nil)
+        subtitle: "On until 07:00", restoredCustomSchedule: .defaultSchedule, lastChange: nil)
     private var recorded: [String] = []
     private var readOnMain = false
     var wasReadOnMain: Bool { lock.withLock { readOnMain } }
@@ -171,12 +181,13 @@ private final class NightMenuBackend: NightShiftSettingsBackend, @unchecked Send
             return nil
         }
     }
-    func setKeepsSwitchState(_ keep: Bool) -> String? {
+    func showAlwaysOnSwitchedOff(restoring saved: NightShiftScheduleState) {
         lock.withLock {
-            recorded.append("keep:\(keep)")
-            if let error { return error }
-            panel.keepsSwitchState = keep
-            return nil
+            panel.state?.enabled = false
+            panel.state?.scheduleMode = .off
+            panel.state?.schedule = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+            panel.subtitle = nil
+            panel.restoredCustomSchedule = saved
         }
     }
 }

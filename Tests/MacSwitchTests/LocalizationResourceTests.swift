@@ -96,9 +96,8 @@ final class LocalizationResourceTests: XCTestCase {
             "Always On",
             "On until sunrise",
             "Off until sunset",
-            "The switch stays as you set it, whatever the schedule.",
+            "The switch stays as you set it.",
             "Like Control Center, a change lasts until the next scheduled time.",
-            "Keep the switch as set",
             "Last change",
             "Night Shift stays on around the clock."
         ])

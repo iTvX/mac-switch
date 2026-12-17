@@ -1092,7 +1092,7 @@ struct DashboardRowQuickMenu: View {
     static func size(for kind: SwitchKind, availableHeight: CGFloat = DashboardLayout.maxHeight - 20, isCustomNightShift: Bool = false) -> CGSize {
         switch kind {
         case .keepAwake: return CGSize(width: QuickOptionsCardMetrics.width, height: min(247, availableHeight))
-        case .nightShift: return CGSize(width: QuickOptionsCardMetrics.width, height: min(isCustomNightShift ? 257 : 213, availableHeight))
+        case .nightShift: return CGSize(width: QuickOptionsCardMetrics.width, height: min(isCustomNightShift ? 212 : 168, availableHeight))
         case .chargeLimit:
             return CGSize(width: QuickOptionsCardMetrics.width,
                           height: min(ChargeLimitQuickOptions.contentHeight + QuickOptionsCardMetrics.chromeHeight, availableHeight))
@@ -1101,7 +1101,7 @@ struct DashboardRowQuickMenu: View {
     }
 
     static func maximumHeight(for kind: SwitchKind) -> CGFloat {
-        kind == .nightShift ? 297 : size(for: kind).height
+        kind == .nightShift ? 252 : size(for: kind).height
     }
 
     let kind: SwitchKind
@@ -3885,7 +3885,6 @@ private enum AppDiagnostics {
         Refresh in progress: \(store.isRefreshing ? "yes" : "no")
         Actions in progress: \(actions.isEmpty ? "none" : actions.joined(separator: ", "))
         Last error: \(lastError)
-        Night Shift keeps switch state: \(NightShiftPreferences.keepsSwitchState ? "yes" : "no")
         Night Shift last change: \(nightShiftChange)
         App path: \(appPath)
         Executable: \(executablePath)
@@ -4157,23 +4156,6 @@ private struct AboutPreferencesView: View {
                     SettingsDivider()
 
                     SettingsRow(
-                        title: "Update Channel",
-                        subtitle: softwareUpdates.updateChannel.subtitle(language: store.effectiveLanguage)
-                    ) {
-                        Picker("Update Channel", selection: $softwareUpdates.updateChannel) {
-                            ForEach(SoftwareUpdateChannel.allCases) { channel in
-                                Text(channel.title(language: store.effectiveLanguage)).tag(channel)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 132)
-                        .disabled(!softwareUpdates.isAvailable)
-                    }
-
-                    SettingsDivider()
-
-                    SettingsRow(
                         title: "Automatically Check"
                     ) {
                         Toggle("Automatically Check", isOn: $softwareUpdates.automaticallyChecksForUpdates)
@@ -4291,11 +4273,10 @@ private struct AboutPreferencesView: View {
         guard softwareUpdates.isAvailable else {
             return "Available in the signed app bundle."
         }
-        let channel = "\(softwareUpdates.updateChannel.title(language: store.effectiveLanguage)) channel"
         if let lastUpdateCheckDate = softwareUpdates.lastUpdateCheckDate {
-            return "\(channel). Last checked \(lastUpdateCheckDate.formatted(date: .abbreviated, time: .shortened))."
+            return "Last checked \(lastUpdateCheckDate.formatted(date: .abbreviated, time: .shortened))."
         }
-        return "\(channel). Check the official release feed for a newer notarized build."
+        return "Check the official release feed for a newer notarized build."
     }
 
     private func copyDiagnostics() {
@@ -5604,7 +5585,7 @@ private struct NightShiftOptionsButton: View {
     var body: some View {
         DashboardScheduleButton(isPresented: isPresented, action: openOptions)
         .accessibilityLabel(Text("Night Shift options"))
-        .help("Choose a schedule and switch behavior")
+        .help("Choose a schedule")
     }
 }
 
@@ -5618,7 +5599,7 @@ private struct NightShiftQuickMenu: View {
     let dismiss: () -> Void
 
     private var contentHeight: CGFloat {
-        let options: CGFloat = model.preset == .custom && model.isSupported == true ? 185 : 141
+        let options: CGFloat = model.preset == .custom && model.isSupported == true ? 140 : 96
         return options + (model.hasError ? 40 : 0)
     }
 
@@ -5636,13 +5617,6 @@ private struct NightShiftQuickMenu: View {
                     if model.preset == .custom {
                         NightShiftQuickTimeEditor(model: model).frame(height: 44)
                     }
-                    QuickMenuDivider()
-                    QuickMenuToggle(title: "Keep the switch as set",
-                                    explanation: model.keepsSwitchState
-                                        ? "The switch stays as you set it, whatever the schedule."
-                                        : "Like Control Center, a change lasts until the next scheduled time.",
-                                    isOn: Binding(get: { model.keepsSwitchState }, set: { model.updateKeepsSwitchState($0) }),
-                                    isEnabled: !model.isBusy)
                 } else {
                     NightShiftSupportNotice(isSupported: model.isSupported).padding(8)
                 }
@@ -5753,13 +5727,8 @@ private struct NightShiftScheduleControls: View {
                 }
                 .disabled(isBusy)
             }
-            Divider()
-            Toggle("Keep the switch as set", isOn: Binding(get: { model.keepsSwitchState }, set: { model.updateKeepsSwitchState($0) }))
-                .toggleStyle(.checkbox)
-                .font(.system(size: 14))
-                .disabled(isBusy)
-            Text(LocalizedStringKey(model.keepsSwitchState
-                                    ? "The switch stays as you set it, whatever the schedule."
+            Text(LocalizedStringKey(model.preset == .alwaysOn
+                                    ? "The switch stays as you set it."
                                     : "Like Control Center, a change lasts until the next scheduled time."))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

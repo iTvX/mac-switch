@@ -164,40 +164,6 @@ final class NightShiftBehaviorTests: XCTestCase {
         XCTAssertEqual(client.state?.schedule, existing)
     }
 
-    func testAlwaysOnUsesASessionOverrideSoTheDailyWrapIsInvisible() {
-        let clock = TestClock(date(hour: 14))
-        let client = FakeNightShiftClient(
-            state: makeState(active: true, enabled: false, mode: .sunsetToSunrise),
-            clock: clock
-        )
-        let nightShift = makeSwitch(client, clock: clock)
-
-        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: .defaultSchedule))
-        XCTAssertEqual(client.operations.last, .setEnabledForSession(true))
-        XCTAssertEqual(client.state?.override, .onForSession)
-        XCTAssertEqual(nightShift.snapshot().subtitle, "Always on")
-
-        // macOS drops the session override after a long display sleep; Mac Switch reapplies it.
-        client.state?.override = NightShiftOverride.none
-        nightShift.reconcileAlwaysOn()
-        XCTAssertEqual(client.state?.override, .onForSession)
-    }
-
-    func testAlwaysOnNeverTurnsNightShiftBackOnAfterTheUserTurnsItOff() {
-        var state = makeState(active: true, enabled: false, mode: .custom, schedule: NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime))
-        state.override = .offUntilNextTransition
-        let client = FakeNightShiftClient(state: state, clock: TestClock(date(hour: 14)))
-        let nightShift = makeSwitch(client)
-
-        nightShift.reconcileAlwaysOn()
-        XCTAssertEqual(client.operations, [])
-
-        client.state?.enabled = true
-        client.state?.override = nil
-        nightShift.reconcileAlwaysOn()
-        XCTAssertEqual(client.operations, [], "An unreadable override must not be overwritten")
-    }
-
     func testLeavingAlwaysOnHandsControlBackToTheSchedule() {
         let clock = TestClock(date(hour: 14))
         let client = FakeNightShiftClient(
@@ -206,73 +172,140 @@ final class NightShiftBehaviorTests: XCTestCase {
         )
         let nightShift = makeSwitch(client, clock: clock)
         XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: .defaultSchedule))
-        XCTAssertEqual(client.state?.override, .onForSession)
+        XCTAssertEqual(client.state?.enabled, true)
+        XCTAssertEqual(client.state?.override, .onUntilNextTransition)
 
-        // Same custom mode, so only releasing the session override lets 22:00-07:00 turn it off at 14:00.
+        // Same custom mode, so macOS keeps that change; 22:00-07:00 must still be off at 14:00.
         XCTAssertNil(nightShift.applySchedule(.custom, customSchedule: .defaultSchedule))
         XCTAssertEqual(client.state?.schedule, .defaultSchedule)
         XCTAssertEqual(client.state?.enabled, false)
         XCTAssertEqual(client.state?.override, .offUntilNextTransition)
     }
 
-    func testASessionOverrideSetElsewhereIsLeftAlone() {
+    func testEditingCustomTimesKeepsAManualChange() {
+        let clock = TestClock(date(hour: 14))
         var state = makeState(active: true, enabled: true, mode: .custom, schedule: .defaultSchedule)
-        state.override = .onForSession
-        let client = FakeNightShiftClient(state: state, clock: TestClock(date(hour: 14)))
-        let nightShift = makeSwitch(client)
+        state.override = .onUntilNextTransition
+        let client = FakeNightShiftClient(state: state, clock: clock)
+        let nightShift = makeSwitch(client, clock: clock)
+        let edited = NightShiftScheduleState(start: .init(hour: 21, minute: 0), end: .init(hour: 6, minute: 0))
 
-        nightShift.reconcileAlwaysOn()
-        XCTAssertEqual(client.operations, [])
-        XCTAssertEqual(client.state?.enabled, true)
+        XCTAssertNil(nightShift.applySchedule(.custom, customSchedule: edited))
+        XCTAssertEqual(client.operations, [.setSchedule(edited)])
+        XCTAssertEqual(client.state?.enabled, true, "Only leaving Always On hands over to the schedule")
     }
 
-    func testKeepingTheSwitchStateHoldsItThroughTheScheduleAndRestoresTheSchedule() {
+    func testTheSwitchStaysAsSetUnderAlwaysOn() throws {
         let clock = TestClock(date(hour: 23))
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
         let client = FakeNightShiftClient(
-            state: makeState(active: true, enabled: true, mode: .custom, schedule: .defaultSchedule),
+            state: makeState(active: true, enabled: true, mode: .custom, schedule: alwaysOn),
             clock: clock
         )
         let nightShift = makeSwitch(client, clock: clock)
 
-        XCTAssertNil(nightShift.setKeepsSwitchState(true))
-        XCTAssertTrue(nightShift.keepsSwitchState)
-        XCTAssertTrue(NightShiftAlwaysOn.isActive(try XCTUnwrap(client.state)))
-        XCTAssertEqual(nightShift.scheduleBackup, NightShiftScheduleBackup(mode: .custom, schedule: .defaultSchedule))
+        XCTAssertNil(nightShift.setEnabled(false))
+        let off = try XCTUnwrap(client.state)
+        XCTAssertEqual(off.scheduleMode, .off, "With the schedule off, macOS has no time at which it turns Night Shift back on")
+        XCTAssertEqual(off.schedule, alwaysOn)
+        XCTAssertFalse(off.enabled)
+        XCTAssertNil(NightShiftSchedulePlanner.until(for: off, now: clock.date, calendar: utcCalendar))
+        XCTAssertNil(nightShift.snapshot().subtitle)
+        XCTAssertFalse(nightShift.snapshot().isOn)
+        XCTAssertEqual(NightShiftSchedulePreset.current(mode: off.scheduleMode, schedule: off.schedule), .alwaysOn)
+        XCTAssertNil(nightShift.scheduleBackup)
+
+        clock.date = date(day: 28, hour: 9)
+        XCTAssertNil(nightShift.setEnabled(true))
+        let on = try XCTUnwrap(client.state)
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(on))
+        XCTAssertTrue(on.enabled)
+        XCTAssertEqual(nightShift.snapshot().subtitle, "Always on")
+    }
+
+    func testSwitchingOffInsideTheDailyGapStillTurnsTheScheduleOff() {
+        // 04:59, the one minute the full-day schedule leaves out: macOS already reports it off.
+        let clock = TestClock(date(hour: 4, minute: 59))
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: false, mode: .custom, schedule: alwaysOn),
+            clock: clock
+        )
+        let nightShift = makeSwitch(client, clock: clock)
 
         XCTAssertNil(nightShift.setEnabled(false))
         XCTAssertEqual(client.state?.scheduleMode, .off)
         XCTAssertEqual(client.state?.enabled, false)
-        XCTAssertEqual(client.state?.override, NightShiftOverride.none)
-
-        XCTAssertNil(nightShift.setEnabled(true))
-        XCTAssertTrue(NightShiftAlwaysOn.isActive(try XCTUnwrap(client.state)))
-        XCTAssertEqual(client.state?.enabled, true)
-
-        XCTAssertNil(nightShift.setKeepsSwitchState(false))
-        XCTAssertEqual(client.state?.scheduleMode, .custom)
-        XCTAssertEqual(client.state?.schedule, .defaultSchedule)
-        XCTAssertNil(nightShift.scheduleBackup)
     }
 
-    func testTurningOffKeepSwitchStateLeavesAScheduleChangedElsewhere() {
-        let clock = TestClock(date(hour: 12))
+    func testChoosingOffAfterSwitchingAlwaysOnOffPutsOrdinaryTimesBack() {
+        let clock = TestClock(date(hour: 14))
+        let previous = NightShiftScheduleState(start: .init(hour: 21, minute: 0), end: .init(hour: 6, minute: 30))
         let client = FakeNightShiftClient(
-            state: makeState(active: true, enabled: false, mode: .sunsetToSunrise),
+            state: makeState(active: true, enabled: false, mode: .custom, schedule: previous),
             clock: clock
         )
         let nightShift = makeSwitch(client, clock: clock)
-        XCTAssertNil(nightShift.setKeepsSwitchState(true))
+        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: previous))
+        XCTAssertNil(nightShift.setEnabled(false))
+        XCTAssertEqual(nightShift.restoredCustomSchedule, previous)
+
+        // Choosing Always On again while it is switched off turns it back on.
+        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: previous))
+        XCTAssertEqual(client.state?.scheduleMode, .custom)
+        XCTAssertEqual(client.state?.enabled, true)
+        XCTAssertEqual(nightShift.restoredCustomSchedule, previous)
+
+        XCTAssertNil(nightShift.setEnabled(false))
+        XCTAssertNil(nightShift.applySchedule(.off, customSchedule: previous))
         XCTAssertEqual(client.state?.scheduleMode, .off)
-
-        let changedElsewhere = NightShiftScheduleState(start: .init(hour: 20, minute: 0), end: .init(hour: 6, minute: 0))
-        client.state?.scheduleMode = .custom
-        client.state?.schedule = changedElsewhere
-        client.operations.removeAll()
-
-        XCTAssertNil(nightShift.setKeepsSwitchState(false))
-        XCTAssertEqual(client.operations, [])
-        XCTAssertEqual(client.state?.schedule, changedElsewhere)
+        XCTAssertEqual(client.state?.schedule, previous, "The stored times also end a manual on, so the full-day ones must go")
+        XCTAssertEqual(NightShiftSchedulePreset.current(mode: .off, schedule: previous), .off)
         XCTAssertNil(nightShift.scheduleBackup)
+
+        // With the schedule off and ordinary times, the switch is temporary again.
+        client.operations.removeAll()
+        XCTAssertNil(nightShift.setEnabled(true))
+        XCTAssertEqual(client.operations, [.setEnabled(true)])
+        XCTAssertEqual(client.state?.scheduleMode, .off)
+    }
+
+    func testAScheduleTurnedOffElsewhereUnderAlwaysOnStillReturnsToAlwaysOn() {
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: .init(hour: 3, minute: 30))
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: false, mode: .off, schedule: alwaysOn),
+            clock: TestClock(date(hour: 14))
+        )
+        let nightShift = makeSwitch(client)
+
+        XCTAssertNil(nightShift.setEnabled(true))
+        XCTAssertEqual(client.operations, [.setScheduleMode(.custom)], "Existing full-day times are kept")
+        XCTAssertEqual(client.state?.schedule, alwaysOn)
+        XCTAssertEqual(client.state?.enabled, true)
+    }
+
+    func testTheSwitchCarriesOverKeepTheSwitchAsSetOnce() throws {
+        let defaults = InMemoryUserDefaults()
+        defaults.set(true, forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+        let clock = TestClock(date(hour: 23))
+        let calendar = utcCalendar
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: true, mode: .custom, schedule: .defaultSchedule),
+            clock: clock
+        )
+        let nightShift = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
+
+        XCTAssertNil(nightShift.setEnabled(false))
+        let off = try XCTUnwrap(client.state)
+        XCTAssertEqual(off.scheduleMode, .off)
+        XCTAssertFalse(off.enabled)
+        XCTAssertTrue(NightShiftAlwaysOn.isChosen(off), "The old option kept the switch as set; Always On now does")
+        XCTAssertEqual(nightShift.scheduleBackup, NightShiftScheduleBackup(mode: .custom, schedule: .defaultSchedule))
+        XCTAssertNil(defaults.object(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState))
+
+        XCTAssertNil(nightShift.setEnabled(true))
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(try XCTUnwrap(client.state)))
+        XCTAssertEqual(nightShift.restoredCustomSchedule, .defaultSchedule)
     }
 
     func testTheDefaultSwitchUsesTemporarySystemChanges() {
@@ -456,7 +489,6 @@ private final class FakeNightShiftClient: NightShiftClientProtocol, @unchecked S
     enum Operation: Equatable {
         case setActive(Bool)
         case setEnabled(Bool)
-        case setEnabledForSession(Bool)
         case setScheduleMode(NightShiftScheduleMode)
         case setSchedule(NightShiftScheduleState)
     }
@@ -465,6 +497,7 @@ private final class FakeNightShiftClient: NightShiftClientProtocol, @unchecked S
     var state: NightShiftState?
     var operations: [Operation] = []
     var rejectsModeChanges = false
+    var rejectsEnabledChanges = false
     var rejectedSchedule: NightShiftScheduleState?
     // With a clock, the fake follows corebrightnessd: a manual change is an override,
     // and changing the mode clears it so the schedule decides again.
@@ -493,20 +526,13 @@ private final class FakeNightShiftClient: NightShiftClientProtocol, @unchecked S
 
     func setEnabled(_ enabled: Bool) -> Bool {
         operations.append(.setEnabled(enabled))
+        if rejectsEnabledChanges { return false }
         state?.enabled = enabled
         if clock != nil, let mode = state?.scheduleMode {
             state?.override = mode == .off && !enabled
                 ? NightShiftOverride.none
                 : (enabled ? .onUntilNextTransition : .offUntilNextTransition)
         }
-        onStatusChange?()
-        return true
-    }
-
-    func setEnabledForSession(_ enabled: Bool) -> Bool {
-        operations.append(.setEnabledForSession(enabled))
-        state?.enabled = enabled
-        state?.override = enabled ? .onForSession : .offForSession
         onStatusChange?()
         return true
     }
@@ -560,9 +586,8 @@ extension NightShiftBehaviorTests {
         XCTAssertNotEqual(client.state?.schedule, .defaultSchedule)
         let restarted = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
         let operations = client.operations
-        restarted.reconcileAlwaysOn()
         XCTAssertNotNil(restarted.snapshot().warning)
-        XCTAssertEqual(client.operations, operations, "Passive refresh must not fight an unfinished transaction")
+        XCTAssertEqual(client.operations, operations, "Passive refresh must not touch an unfinished transaction")
         client.rejectsModeChanges = false
         client.rejectedSchedule = nil
         XCTAssertNil(restarted.applySchedule(.off, customSchedule: .defaultSchedule))
@@ -571,32 +596,210 @@ extension NightShiftBehaviorTests {
         XCTAssertNil(defaults.data(forKey: NightShiftPreferenceKey.pendingRecovery))
     }
 
-    func testFailedKeepStateChangeRestoresPreferenceAndOriginalSessionOverride() {
-        let client = FakeNightShiftClient(state: makeState(active: true, enabled: false, mode: .custom))
-        client.state?.override = .offForSession
-        let subject = makeSwitch(client)
+    func testFailedSwitchOffUnderAlwaysOnRestoresAlwaysOn() throws {
+        let defaults = InMemoryUserDefaults(), clock = TestClock(date(hour: 12))
+        let calendar = utcCalendar
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        let client = FakeNightShiftClient(state: makeState(active: true, enabled: true, mode: .custom, schedule: alwaysOn), clock: clock)
+        let subject = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
         client.rejectsModeChanges = true
-        XCTAssertNotNil(subject.setKeepsSwitchState(true))
-        XCTAssertFalse(subject.keepsSwitchState)
+        XCTAssertNotNil(subject.setEnabled(false))
+        let state = try XCTUnwrap(client.state)
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(state))
+        XCTAssertTrue(state.enabled)
+        XCTAssertNil(defaults.data(forKey: NightShiftPreferenceKey.pendingRecovery))
+    }
+
+    func testAFailedCarryOverKeepsTheOldChoiceForTheNextTry() {
+        let defaults = InMemoryUserDefaults()
+        defaults.set(true, forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+        let clock = TestClock(date(hour: 23))
+        let calendar = utcCalendar
+        let client = FakeNightShiftClient(state: makeState(active: true, enabled: true, mode: .custom), clock: clock)
+        let subject = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
+        client.rejectsModeChanges = true
+        XCTAssertNotNil(subject.setEnabled(false))
+        XCTAssertEqual(client.state?.schedule, .defaultSchedule)
         XCTAssertEqual(client.state?.scheduleMode, .custom)
-        XCTAssertEqual(client.state?.override, .offForSession)
+        XCTAssertNil(subject.scheduleBackup)
+        XCTAssertTrue(defaults.bool(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState))
+    }
+
+    func testFailedScheduleChangeMustRetainScheduleBackupForRetry() throws {
+        let clock = TestClock(date(hour: 12))
+        let previous = NightShiftScheduleState(start: .init(hour: 21, minute: 0), end: .init(hour: 6, minute: 30))
+        let client = FakeNightShiftClient(state: makeState(active: true, enabled: false, mode: .custom, schedule: previous), clock: clock)
+        let subject = makeSwitch(client, clock: clock)
+        XCTAssertNil(subject.applySchedule(.alwaysOn, customSchedule: previous))
+        let saved = try XCTUnwrap(subject.scheduleBackup)
+        client.rejectedSchedule = previous
+        XCTAssertNotNil(subject.applySchedule(.custom, customSchedule: previous))
+        XCTAssertEqual(subject.scheduleBackup, saved, "A failed change erased the only copy of the user's own times")
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(try XCTUnwrap(client.state)))
+        client.rejectedSchedule = nil
+        XCTAssertNil(subject.applySchedule(.custom, customSchedule: previous))
+        XCTAssertEqual(client.state?.schedule, previous)
         XCTAssertNil(subject.scheduleBackup)
     }
 
-    func testFailedRestoreMustRetainScheduleBackupForRetry() throws {
-        let clock = TestClock(date(hour: 12))
-        let client = FakeNightShiftClient(state: makeState(active: true, enabled: false, mode: .custom), clock: clock)
-        let subject = makeSwitch(client, clock: clock)
-        XCTAssertNil(subject.setKeepsSwitchState(true))
-        XCTAssertEqual(client.state?.scheduleMode, .off)
-        let saved = try XCTUnwrap(subject.scheduleBackup)
-        client.rejectsModeChanges = true
-        XCTAssertNotNil(subject.setKeepsSwitchState(false))
-        XCTAssertEqual(subject.scheduleBackup, saved, "Failed restoration erased the only original schedule backup")
-        client.rejectsModeChanges = false
-        XCTAssertNil(subject.setKeepsSwitchState(false))
-        XCTAssertEqual(client.state?.scheduleMode, .custom, "Retry silently succeeds but cannot restore the lost schedule")
+    func testAFailureAfterTheScheduleIsOffPutsAlwaysOnBack() throws {
+        let defaults = InMemoryUserDefaults(), clock = TestClock(date(hour: 12))
+        let calendar = utcCalendar
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        // Without a clock the fake leaves Night Shift on after the mode change, as a slow daemon would.
+        let client = FakeNightShiftClient(state: makeState(active: true, enabled: true, mode: .custom, schedule: alwaysOn))
+        let subject = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
+        client.rejectsEnabledChanges = true
+        XCTAssertNotNil(subject.setEnabled(false))
+        XCTAssertEqual(client.operations, [.setScheduleMode(.off), .setEnabled(false), .setScheduleMode(.custom)])
+        let state = try XCTUnwrap(client.state)
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(state))
+        XCTAssertTrue(state.enabled)
+        XCTAssertNil(defaults.data(forKey: NightShiftPreferenceKey.pendingRecovery))
     }
+
+    func testSwitchingOnInsideTheDailyGapKeepsAlwaysOn() {
+        let clock = TestClock(date(hour: 4, minute: 59))
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: false, mode: .custom, schedule: alwaysOn),
+            clock: clock
+        )
+        let nightShift = makeSwitch(client, clock: clock)
+
+        XCTAssertNil(nightShift.setEnabled(true))
+        XCTAssertEqual(client.operations, [.setEnabled(true)])
+        XCTAssertEqual(client.state?.scheduleMode, .custom)
+        XCTAssertEqual(client.state?.enabled, true)
+    }
+
+    func testModesHoldAndRestoreAlwaysOnInEitherSwitchState() throws {
+        let clock = TestClock(date(hour: 14))
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: true, mode: .custom, schedule: alwaysOn),
+            clock: clock
+        )
+        client.state?.override = NightShiftOverride.none
+        let nightShift = makeSwitch(client, clock: clock)
+
+        let on = try XCTUnwrap(nightShift.captureRestorePoint())
+        XCTAssertNil(nightShift.hold(false))
+        XCTAssertEqual(client.state?.scheduleMode, .off)
+        XCTAssertEqual(client.state?.enabled, false)
+        XCTAssertNil(nightShift.restore(on))
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(try XCTUnwrap(client.state)))
+        XCTAssertEqual(client.state?.enabled, true)
+
+        XCTAssertNil(nightShift.setEnabled(false))
+        let off = try XCTUnwrap(nightShift.captureRestorePoint())
+        XCTAssertNil(nightShift.hold(true))
+        XCTAssertEqual(client.state?.enabled, true)
+        XCTAssertNil(nightShift.restore(off))
+        let restored = try XCTUnwrap(client.state)
+        XCTAssertEqual(restored.scheduleMode, .off)
+        XCTAssertEqual(restored.schedule, alwaysOn)
+        XCTAssertFalse(restored.enabled, "A Mode must hand back Always On switched off, not on")
+    }
+
+    func testChoosingAScheduleAfterSwitchingAlwaysOnOffUsesTheSavedTimes() {
+        let clock = TestClock(date(hour: 14))
+        let previous = NightShiftScheduleState(start: .init(hour: 21, minute: 0), end: .init(hour: 6, minute: 30))
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: false, mode: .custom, schedule: previous),
+            clock: clock
+        )
+        let nightShift = makeSwitch(client, clock: clock)
+        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: previous))
+        XCTAssertNil(nightShift.setEnabled(false))
+
+        XCTAssertNil(nightShift.applySchedule(.sunsetToSunrise, customSchedule: previous))
+        XCTAssertEqual(client.state?.scheduleMode, .sunsetToSunrise)
+        XCTAssertEqual(client.state?.schedule, previous)
+        XCTAssertNil(nightShift.scheduleBackup)
+    }
+
+    func testAlwaysOnRemembersTheNewestCustomTimes() {
+        let clock = TestClock(date(hour: 14))
+        let first = NightShiftScheduleState(start: .init(hour: 21, minute: 0), end: .init(hour: 6, minute: 30))
+        let second = NightShiftScheduleState(start: .init(hour: 20, minute: 0), end: .init(hour: 6, minute: 0))
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: false, mode: .custom, schedule: first),
+            clock: clock
+        )
+        let nightShift = makeSwitch(client, clock: clock)
+        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: first))
+        XCTAssertEqual(nightShift.restoredCustomSchedule, first)
+
+        // Times changed in System Settings, then Always On chosen again.
+        client.state?.schedule = second
+        XCTAssertNil(nightShift.applySchedule(.alwaysOn, customSchedule: second))
+        XCTAssertEqual(nightShift.restoredCustomSchedule, second)
+    }
+
+    func testLeavingAlwaysOnReleasesASessionOverrideLeftByAnOlderVersion() {
+        let clock = TestClock(date(hour: 23))
+        let alwaysOn = NightShiftAlwaysOn.schedule(resumingAt: NightShiftAlwaysOn.defaultResumeTime)
+        var state = makeState(active: true, enabled: true, mode: .custom, schedule: alwaysOn)
+        state.override = .onForSession
+        let client = FakeNightShiftClient(state: state, clock: clock)
+        let nightShift = makeSwitch(client, clock: clock)
+
+        // 22:00-07:00 is on at 23:00 as well, so only the override itself has to go.
+        XCTAssertNil(nightShift.applySchedule(.custom, customSchedule: .defaultSchedule))
+        XCTAssertEqual(client.operations, [.setSchedule(.defaultSchedule), .setEnabled(true)])
+        XCTAssertEqual(client.state?.override, .onUntilNextTransition)
+    }
+
+    func testAnExplicitScheduleChoiceEndsTheCarryOver() {
+        let defaults = InMemoryUserDefaults()
+        defaults.set(true, forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+        let clock = TestClock(date(hour: 23))
+        let calendar = utcCalendar
+        let client = FakeNightShiftClient(
+            state: makeState(active: true, enabled: true, mode: .custom, schedule: .defaultSchedule),
+            clock: clock
+        )
+        let nightShift = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
+
+        XCTAssertNil(nightShift.applySchedule(.sunsetToSunrise, customSchedule: .defaultSchedule))
+        XCTAssertNil(defaults.object(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState))
+        client.state?.enabled = true
+        client.operations.removeAll()
+        XCTAssertNil(nightShift.setEnabled(false))
+        XCTAssertEqual(client.operations, [.setEnabled(false)])
+        XCTAssertEqual(client.state?.scheduleMode, .sunsetToSunrise, "The schedule just chosen must survive the switch")
+    }
+
+    func testTheCarryOverAlsoWorksWhenSwitchingOn() throws {
+        let defaults = InMemoryUserDefaults()
+        defaults.set(true, forKey: NightShiftPreferenceKey.legacyKeepsSwitchState)
+        let clock = TestClock(date(hour: 12))
+        let calendar = utcCalendar
+        // The removed option held Night Shift off by turning the schedule off, with ordinary times stored.
+        let client = FakeNightShiftClient(state: makeState(active: true, enabled: false, mode: .off), clock: clock)
+        let nightShift = NightShiftSwitch(client: client, defaults: defaults, now: { clock.date }, calendar: { calendar })
+
+        XCTAssertNil(nightShift.setEnabled(true))
+        let on = try XCTUnwrap(client.state)
+        XCTAssertTrue(NightShiftAlwaysOn.isActive(on))
+        XCTAssertTrue(on.enabled)
+        XCTAssertEqual(nightShift.restoredCustomSchedule, .defaultSchedule)
+        XCTAssertNil(defaults.object(forKey: NightShiftPreferenceKey.legacyKeepsSwitchState))
+    }
+
+    func testRecoveryRecordsSavedByOlderVersionsStillDecode() throws {
+        let point = NightShiftRestorePoint(enabled: true, mode: .custom, schedule: .defaultSchedule, followsSchedule: true, overrideExpiry: nil)
+        let current = try JSONEncoder().encode(NightShiftTransactionRecovery(point: point, active: true, backup: nil))
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: current) as? [String: Any])
+        record["override"] = 2
+        record["keepsSwitchState"] = true
+        let older = try JSONSerialization.data(withJSONObject: record)
+        let decoded = try JSONDecoder().decode(NightShiftTransactionRecovery.self, from: older)
+        XCTAssertEqual(decoded.point, point)
+        XCTAssertTrue(decoded.active)
+    }
+
     func testFailedScheduleChangeMustUndoItsEarlierTimeWrite() {
         let client = FakeNightShiftClient(state: makeState(active: true, enabled: false, mode: .off))
         let subject = makeSwitch(client)
