@@ -116,10 +116,11 @@
 "Power modes are not available" = "電力モードは使用できません";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOSはこのMacで低電力または高出力モードへの対応を報告していません。";
 "Open System Settings" = "システム設定を開く";
-"Screen Cleaning Mode" = "画面クリーニングモード";
-"Keyboard input is locked while you clean" = "クリーニング中はキーボード入力がロックされます";
-"Failsafe exits automatically after 10 minutes" = "安全機能により10分後に自動終了します";
-"Exit Screen Cleaning" = "画面クリーニングを終了";
+"Hold Esc for 3 seconds to exit" = "Esc を3秒押し続けて終了";
+"Hold Esc for 3 seconds to unlock" = "Esc を3秒押し続けて解除";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "別のアプリがセキュアキーボード入力を使用しているため、macOS は Mac Switch によるキーのブロックを許可しません。そのアプリのパスワード欄から移動するか、セキュアキーボード入力をオフにしてから、もう一度お試しください。";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "画面クリーニングはすべてのディスプレイを黒くし、キーボードをロックします。Esc キーを3秒間押し続ける、スワイプで別のデスクトップに切り替える、画面をロックする、または蓋を閉じると終了します。3分経つと自動でも終了します。";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "キーボードロックは、オフにする、Esc キーを3秒間押し続ける、または画面をロックするまでキー入力をブロックします。30分経つと自動でオフになります。";
 "Cancel" = "キャンセル";
 "Checking Night Shift support..." = "Night Shift対応を確認中...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "ダークモードは日の入りにオン、日の出にオフになります。";

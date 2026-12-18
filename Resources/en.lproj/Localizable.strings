@@ -116,10 +116,11 @@
 "Power modes are not available" = "Power modes are not available";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOS did not report Low Power or High Power mode support for this Mac.";
 "Open System Settings" = "Open System Settings";
-"Screen Cleaning Mode" = "Screen Cleaning Mode";
-"Keyboard input is locked while you clean" = "Keyboard input is locked while you clean";
-"Failsafe exits automatically after 10 minutes" = "Failsafe exits automatically after 10 minutes";
-"Exit Screen Cleaning" = "Exit Screen Cleaning";
+"Hold Esc for 3 seconds to exit" = "Hold Esc for 3 seconds to exit";
+"Hold Esc for 3 seconds to unlock" = "Hold Esc for 3 seconds to unlock";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again.";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes.";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes.";
 "Cancel" = "Cancel";
 "Checking Night Shift support..." = "Checking Night Shift support...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "Dark Mode turns on at sunset and turns off at sunrise.";

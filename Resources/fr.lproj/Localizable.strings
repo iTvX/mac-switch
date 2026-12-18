@@ -116,10 +116,11 @@
 "Power modes are not available" = "Les modes d’énergie ne sont pas disponibles";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOS n’indique pas de prise en charge du mode économie d’énergie ou haute puissance sur ce Mac.";
 "Open System Settings" = "Ouvrir Réglages Système";
-"Screen Cleaning Mode" = "Mode de nettoyage de l’écran";
-"Keyboard input is locked while you clean" = "Le clavier est verrouillé pendant le nettoyage";
-"Failsafe exits automatically after 10 minutes" = "La protection quitte automatiquement après 10 minutes";
-"Exit Screen Cleaning" = "Quitter le nettoyage de l’écran";
+"Hold Esc for 3 seconds to exit" = "Maintenez Échap 3 s pour quitter";
+"Hold Esc for 3 seconds to unlock" = "Maintenez Échap 3 s pour déverrouiller";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "Une autre app utilise la saisie sécurisée au clavier : macOS ne laisse donc pas Mac Switch bloquer les touches. Quittez son champ de mot de passe ou désactivez la saisie sécurisée, puis réessayez.";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "Le nettoyage de l’écran assombrit tous les écrans et verrouille le clavier. Pour quitter, maintenez Échap pendant 3 secondes, balayez vers un autre bureau, verrouillez l’écran ou fermez le capot. Il se termine aussi seul après 3 minutes.";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "Verrouiller le clavier bloque la saisie jusqu’à ce que vous le désactiviez, mainteniez Échap pendant 3 secondes ou verrouilliez l’écran. Il se désactive seul après 30 minutes.";
 "Cancel" = "Annuler";
 "Checking Night Shift support..." = "Vérification de la prise en charge de Night Shift...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "Le mode sombre s’active au coucher du soleil et se désactive au lever.";
