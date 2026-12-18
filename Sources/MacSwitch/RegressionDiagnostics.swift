@@ -214,17 +214,35 @@ enum RegressionDiagnostics {
     }
 
     private static func checkScreenCleanExitEvents(_ reporter: inout SelfTestReporter) {
+        let esc = InputLockPolicy.escapeKeyCode
         reporter.check(
-            !ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseDown),
+            !ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseDown)
+                && !ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseUp),
             "Screen Cleaning does not exit on mouse down"
         )
+        var tap = EscapeHoldTracker()
+        _ = tap.keyDown(esc, isRepeat: false, at: 0)
+        tap.keyUp(esc)
+        reporter.check(!tap.isComplete(at: 5), "Screen Cleaning does not exit on a short Esc press")
+        var hold = EscapeHoldTracker()
+        _ = hold.keyDown(esc, isRepeat: false, at: 0)
+        _ = hold.keyDown(esc, isRepeat: true, at: 1)
         reporter.check(
-            !ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseUp),
-            "Screen Cleaning does not exit on mouse up"
+            hold.isComplete(at: InputLockPolicy.escapeHoldDuration),
+            "Screen Cleaning exits when Esc is held for 3 seconds"
+        )
+        var wipe = EscapeHoldTracker()
+        _ = wipe.keyDown(esc, isRepeat: false, at: 0)
+        _ = wipe.keyDown(0, isRepeat: false, at: 1)
+        reporter.check(!wipe.isComplete(at: 5), "Screen Cleaning ignores Esc held with other keys")
+        reporter.check(
+            InputLockMode.screenClean.endsOnSpaceChange && !InputLockMode.keyboardOnly.endsOnSpaceChange,
+            "only Screen Cleaning is set to end on a desktop switch"
         )
         reporter.check(
-            !ScreenCleanExitPolicy.requiresFailSafeExit(type: .keyDown),
-            "Screen Cleaning does not exit on Escape"
+            InputLockPolicy.blocksSystemKey(subtype: 8, data1: 0)
+                && !InputLockPolicy.blocksSystemKey(subtype: 8, data1: 6 << 16),
+            "media keys are blocked and the power key is not"
         )
         reporter.check(
             ScreenCleanExitPolicy.requiresFailSafeExit(type: .tapDisabledByTimeout),
@@ -239,8 +257,10 @@ enum RegressionDiagnostics {
             "Screen Cleaning ignores pointer movement"
         )
         reporter.check(
-            !ScreenCleanExitPolicy.requiresFailSafeExit(type: .keyDown),
-            "Screen Cleaning blocks keys without exiting"
+            InputLockPolicy.stallAction(silence: InputLockPolicy.stallReleaseAfter, showsOverlay: false) == .release
+                && InputLockPolicy.stallAction(silence: InputLockPolicy.stallReleaseAfter, showsOverlay: true) == .none
+                && InputLockPolicy.stallAction(silence: InputLockPolicy.stallTerminateAfter, showsOverlay: true) == .terminate,
+            "stall policy releases Lock Keyboard and quits under the black screen"
         )
     }
 

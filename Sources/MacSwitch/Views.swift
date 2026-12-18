@@ -7131,7 +7131,11 @@ private struct AccessibilityPreferencesPanel: View {
             }
             .buttonStyle(.bordered)
 
-            Text(kind == .screenClean ? "Screen Cleaning locks keyboard and pointer input during cleaning mode." : "Lock Keyboard blocks keyboard input until you turn it off.")
+            Text(
+                kind == .screenClean
+                    ? LocalizedStringKey("Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes.")
+                    : LocalizedStringKey("Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes.")
+            )
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -7259,45 +7263,6 @@ private extension SwitchKind {
             return "Use the Energy Mode options panel to choose the power mode this switch toggles."
         case .chargeLimit:
             return "Use the Charge Limit options panel to choose the level macOS stops charging at."
-        }
-    }
-}
-
-struct ScreenCleanOverlayView: View {
-    let onExit: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 22) {
-                Image(systemName: "sparkles.rectangle.stack")
-                    .font(.system(size: 58, weight: .regular))
-                    .symbolRenderingMode(.hierarchical)
-
-                VStack(spacing: 8) {
-                    Text("Screen Cleaning Mode")
-                        .font(.system(size: 38, weight: .semibold))
-                    Text("Keyboard input is locked while you clean")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
-                    Text("Failsafe exits automatically after 10 minutes")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.44))
-                }
-
-                Button(action: onExit) {
-                    Label("Exit Screen Cleaning", systemImage: "xmark.circle.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.black.opacity(0.88))
-                        .frame(minWidth: 210, minHeight: 46)
-                        .padding(.horizontal, 8)
-                        .background(.white, in: Capsule())
-                        .shadow(color: .black.opacity(0.3), radius: 12, y: 5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("screen-clean-exit-button")
-            }
-            .foregroundStyle(.white.opacity(0.9))
         }
     }
 }

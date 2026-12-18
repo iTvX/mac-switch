@@ -116,10 +116,11 @@
 "Power modes are not available" = "電源模式無法使用";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOS 未回報此 Mac 支援低耗電或高功率模式。";
 "Open System Settings" = "開啟系統設定";
-"Screen Cleaning Mode" = "螢幕清潔模式";
-"Keyboard input is locked while you clean" = "清潔期間鍵盤輸入已鎖定";
-"Failsafe exits automatically after 10 minutes" = "安全保護會在 10 分鐘後自動結束";
-"Exit Screen Cleaning" = "結束螢幕清潔";
+"Hold Esc for 3 seconds to exit" = "按住 Esc 3 秒結束";
+"Hold Esc for 3 seconds to unlock" = "按住 Esc 3 秒解鎖";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "另一個 App 開啟了「安全鍵盤輸入」，macOS 不允許 Mac Switch 鎖住按鍵。請離開它的密碼欄位或關閉「安全鍵盤輸入」後再試。";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "螢幕清潔會讓所有顯示器變黑並鎖定鍵盤。按住 Esc 3 秒、滑動切換到其他桌面、鎖定螢幕或闔上螢幕即可結束；滿 3 分鐘也會自動結束。";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "鎖定鍵盤會阻擋鍵盤輸入，直到你關閉它、按住 Esc 3 秒或鎖定螢幕。30 分鐘後會自動關閉。";
 "Cancel" = "取消";
 "Checking Night Shift support..." = "正在檢查夜覽支援...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "深色模式會在日落時開啟，並在日出時關閉。";

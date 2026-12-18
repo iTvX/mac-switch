@@ -116,10 +116,11 @@
 "Power modes are not available" = "Os modos de energia não estão disponíveis";
 "macOS did not report Low Power or High Power mode support for this Mac." = "O macOS não indicou suporte para os modos de baixo consumo ou alto desempenho neste Mac.";
 "Open System Settings" = "Abrir Definições do Sistema";
-"Screen Cleaning Mode" = "Modo de limpeza do ecrã";
-"Keyboard input is locked while you clean" = "O teclado fica bloqueado durante a limpeza";
-"Failsafe exits automatically after 10 minutes" = "A proteção sai automaticamente após 10 minutos";
-"Exit Screen Cleaning" = "Sair da limpeza do ecrã";
+"Hold Esc for 3 seconds to exit" = "Mantenha Esc 3 s para sair";
+"Hold Esc for 3 seconds to unlock" = "Mantenha Esc 3 s para desbloquear";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "Outra app está a usar a introdução segura pelo teclado, por isso o macOS não deixa o Mac Switch bloquear as teclas. Saia do campo de palavra-passe dessa app ou desative a introdução segura e tente novamente.";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "A limpeza do ecrã escurece todos os ecrãs e bloqueia o teclado. Para sair, mantenha Esc premida durante 3 segundos, deslize para outra secretária, bloqueie o ecrã ou feche a tampa. Também termina sozinha após 3 minutos.";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "Bloquear teclado impede a escrita até o desativar, manter Esc premida durante 3 segundos ou bloquear o ecrã. Desativa-se sozinho após 30 minutos.";
 "Cancel" = "Cancelar";
 "Checking Night Shift support..." = "A verificar suporte para Night Shift...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "O modo escuro ativa-se ao pôr do sol e desativa-se ao nascer do sol.";

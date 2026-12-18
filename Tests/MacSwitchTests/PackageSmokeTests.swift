@@ -14,8 +14,12 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(result.output.contains("Start at Login diagnostic includes launch agent schema"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Start at Login diagnostic includes current app match"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Screen Cleaning does not exit on mouse down"), result.combinedOutput)
-        XCTAssertTrue(result.output.contains("Screen Cleaning does not exit on Escape"), result.combinedOutput)
+        XCTAssertTrue(result.output.contains("Screen Cleaning does not exit on a short Esc press"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Screen Cleaning exits if the event tap is disabled"), result.combinedOutput)
+        XCTAssertTrue(result.output.contains("only Screen Cleaning is set to end on a desktop switch"), result.combinedOutput)
+        XCTAssertTrue(result.output.contains("media keys are blocked and the power key is not"), result.combinedOutput)
+        XCTAssertTrue(result.output.contains("Screen Cleaning exits when Esc is held for 3 seconds"), result.combinedOutput)
+        XCTAssertTrue(result.output.contains("stall policy releases Lock Keyboard and quits under the black screen"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Night Shift enables the current effect instead of toggling the master state"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Night Shift repairs legacy inactive state before enabling"), result.combinedOutput)
         XCTAssertTrue(result.output.contains("Night Shift disables the effect without disabling future schedules"), result.combinedOutput)
@@ -2315,76 +2319,90 @@ final class PackageSmokeTests: XCTestCase {
         XCTAssertTrue(energyModeSource.contains(".disabled(isLoadingModes || store.isActionBusy(.energyMode))"))
     }
 
-    func testScreenCleanRequiresExplicitExitAndRetainsFailSafes() throws {
-        let switches = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/SystemSwitches.swift"))
-        let diagnostics = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/RegressionDiagnostics.swift"))
-        let views = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/Views.swift"))
-        let cleanerSource = try extract(
-            switches,
-            from: "private final class ScreenCleaner",
-            to: "private final class ScreenCleanWindow"
-        )
-        let windowSource = try extract(
-            switches,
-            from: "private final class ScreenCleanWindow",
-            to: "enum ScreenCleanExitPolicy"
-        )
-        let exitPolicySource = try extract(
-            switches,
-            from: "enum ScreenCleanExitPolicy",
-            to: "private final class EventBlocker"
-        )
-        let eventBlockerSource = try extract(
-            switches,
-            from: "fileprivate func handle",
-            to: "private let eventTapCallback"
-        )
-        let overlaySource = try extract(
-            views,
-            from: "struct ScreenCleanOverlayView",
-            to: "struct VisualEffectView"
-        )
+    func testInputLockSourcesKeepEveryWayOut() throws {
+        let engine = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/InputLock.swift"))
+        let switches = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/InputLockSwitches.swift"))
+        let systemSwitches = try String(contentsOf: packageRoot.appendingPathComponent("Sources/MacSwitch/SystemSwitches.swift"))
+        let cleanerSource = try extract(switches, from: "final class ScreenCleaner", to: "final class ScreenCleanPanel")
+        let lockerSource = try extract(switches, from: "final class KeyboardLocker", to: "final class ScreenCleaner")
+        let overlaySource = try extract(switches, from: "struct ScreenCleanOverlayView", to: "\n}\n")
+        let startSource = try extract(engine, from: "func start(until endDate: Date", to: "func stop()")
+        let handleSource = try extract(engine, from: "fileprivate func handle(", to: "private func scheduleEscapeCheck")
+        let terminationSource = try extract(systemSwitches, from: "func prepareForTermination() {", to: "\n    }\n")
+        let observerSource = try extract(engine, from: "private final class InputLockSystemObserver", to: "@objc private func systemWillSleep")
 
-        XCTAssertTrue(cleanerSource.contains("private let maximumSessionDuration: TimeInterval = 10 * 60"))
-        XCTAssertTrue(cleanerSource.contains("scheduleFailSafeExit()"))
-        XCTAssertTrue(cleanerSource.contains("cancelFailSafeExit()"))
-        XCTAssertTrue(cleanerSource.contains("windows.allSatisfy({ $0.isVisible })"))
-        XCTAssertTrue(cleanerSource.contains("Could not present screen cleaning mode on every display."))
-        XCTAssertTrue(cleanerSource.contains("Could not exit screen cleaning mode."))
-        XCTAssertTrue(cleanerSource.contains("DispatchQueue.main.asyncAfter(deadline: .now() + maximumSessionDuration"))
-        XCTAssertTrue(cleanerSource.contains("eventTap.start(onInvalidated:"))
-        XCTAssertTrue(cleanerSource.contains("ScreenCleanHostingView("))
-        XCTAssertTrue(cleanerSource.contains("ScreenCleanOverlayView { [weak self]"))
-        XCTAssertFalse(cleanerSource.contains("exitMonitors"))
-        XCTAssertFalse(cleanerSource.contains("addLocalMonitorForEvents"))
-        XCTAssertFalse(cleanerSource.contains("addGlobalMonitorForEvents"))
+        // A black panel that never activates Mac Switch and stays on the desktop it started on.
+        XCTAssertTrue(cleanerSource.contains("styleMask: [.borderless, .nonactivatingPanel]"))
+        XCTAssertTrue(cleanerSource.contains("panel.orderFrontRegardless()"))
+        XCTAssertTrue(cleanerSource.contains("panel.hidesOnDeactivate = false"))
+        XCTAssertTrue(cleanerSource.contains("panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]"))
+        XCTAssertFalse(cleanerSource.contains(".canJoinAllSpaces"))
+        XCTAssertFalse(cleanerSource.contains("makeKeyAndOrderFront"))
+        XCTAssertTrue(switches.contains("final class ScreenCleanPanel: NSPanel"))
+
+        // Nothing to click: the overlay only shows how to leave, then fades to black.
+        XCTAssertFalse(overlaySource.contains("Button("))
+        XCTAssertTrue(overlaySource.contains("LocalizedStringKey(ScreenCleaner.exitHint)"))
+        XCTAssertTrue(overlaySource.contains("InputLockPolicy.screenCleanHintDuration"))
+        XCTAssertTrue(overlaySource.contains(".environment(\\.locale, locale)"))
+        XCTAssertTrue(switches.contains("static let exitHint = \"Hold Esc for 3 seconds to exit\""))
+        XCTAssertTrue(cleanerSource.contains("subtitle: Self.exitHint"))
+
+        // Only keys are blocked, media keys included; the tap runs on its own thread and
+        // recognizes a held Esc, then swallows the rest of that press.
+        XCTAssertTrue(startSource.contains("CGEventType.keyDown.rawValue"))
+        XCTAssertTrue(startSource.contains("InputLockPolicy.systemDefinedEventType"))
+        XCTAssertFalse(startSource.contains("MouseDown"))
+        XCTAssertTrue(startSource.contains("guard !IsSecureEventInputEnabled()"))
+        XCTAssertTrue(engine.contains("requestEnd(.secureInput, session: currentSession)"))
+        XCTAssertTrue(handleSource.contains("drainingEscape"))
+        // Screen Cleaning keeps keys blocked until its black screen is gone; Lock Keyboard releases at once.
+        XCTAssertTrue(engine.contains("let blocks = mode == .screenClean && tap != nil"))
+        XCTAssertTrue(engine.contains("let releasesNow = mode == .keyboardOnly && !drainingEscape"))
+        XCTAssertTrue(handleSource.contains(".keyboardEventAutorepeat"))
+        XCTAssertTrue(startSource.contains("CFRunLoopAddSource(runLoop, source, .commonModes)"))
+        XCTAssertTrue(startSource.contains("InputLockThread.shared.runLoop"))
+        XCTAssertFalse(engine.contains("CFRunLoopGetMain()"))
+        XCTAssertTrue(handleSource.contains("escape.keyDown(keyCode, isRepeat: isRepeat"))
+        XCTAssertTrue(engine.contains("requestEnd(.escapeHold, session: expected)"))
+
+        // A background watchdog enforces the limit and handles a stalled app.
+        XCTAssertTrue(engine.contains("requestEnd(.timeLimit, session: currentSession)"))
+        XCTAssertTrue(engine.contains("requestEnd(.appStalled, session: currentSession)"))
+        XCTAssertTrue(engine.contains("_exit(EXIT_FAILURE)"))
+        XCTAssertTrue(engine.contains("healthQueue.async"))
+        XCTAssertTrue(startSource.contains(".userInitiatedAllowingIdleSystemSleep"))
+        XCTAssertEqual(InputLockPolicy.screenCleanTimeLimit, 3 * 60)
+        XCTAssertEqual(InputLockPolicy.keyboardLockTimeLimit, 30 * 60)
+        XCTAssertEqual(InputLockPolicy.escapeHoldDuration, 3)
+
+        // Sleep, lock, user switch and display changes end a session; a desktop switch ends Screen Cleaning.
+        XCTAssertTrue(observerSource.contains("NSWorkspace.willSleepNotification"))
+        XCTAssertTrue(observerSource.contains("NSWorkspace.screensDidSleepNotification"))
+        XCTAssertTrue(observerSource.contains("NSWorkspace.sessionDidResignActiveNotification"))
+        XCTAssertTrue(observerSource.contains("NSWorkspace.activeSpaceDidChangeNotification"))
+        XCTAssertTrue(observerSource.contains("com.apple.screenIsLocked"))
+        XCTAssertTrue(observerSource.contains("suspensionBehavior: .deliverImmediately"))
+        XCTAssertTrue(observerSource.contains("NSApplication.didChangeScreenParametersNotification"))
+        XCTAssertTrue(startSource.contains("InputLockSystemObserver(endsOnSpaceChange: mode.endsOnSpaceChange)"))
+
+        // The keyboard is released before the overlay goes away, by both switches.
+        let finishSource = try extract(cleanerSource, from: "private func finish(_ reason: InputLockEndReason)", to: "\n    }\n")
+        let stopIndex = try XCTUnwrap(finishSource.range(of: "engine.stop()")).lowerBound
+        let orderOutIndex = try XCTUnwrap(finishSource.range(of: "orderOut(nil)")).lowerBound
+        XCTAssertLessThan(stopIndex, orderOutIndex)
+        XCTAssertTrue(lockerSource.contains("InputLockPolicy.keyboardLockTimeLimit"))
+        XCTAssertTrue(lockerSource.contains("onFinished?()"))
+        XCTAssertTrue(systemSwitches.contains("self?.onExternalChange?(.lockKeyboard)"))
+        XCTAssertTrue(lockerSource.contains("subtitle: engine.isActive ? \"Hold Esc for 3 seconds to unlock\" : nil"))
+        let unlockIndex = try XCTUnwrap(terminationSource.range(of: "keyboardLocker.setEnabled(false)")).lowerBound
+        let keepAwakeIndex = try XCTUnwrap(terminationSource.range(of: "keepAwake.setEnabled(false")).lowerBound
+        XCTAssertLessThan(unlockIndex, keepAwakeIndex)
+        XCTAssertFalse(systemSwitches.contains("EventBlocker"))
         XCTAssertFalse(
             cleanerSource.contains("AccessibilityPermission.openSettings()"),
             "screen cleaning should not open System Settings without an explicit user action"
         )
-        XCTAssertFalse(ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseDown))
-        XCTAssertFalse(ScreenCleanExitPolicy.requiresFailSafeExit(type: .leftMouseUp))
-        XCTAssertFalse(ScreenCleanExitPolicy.requiresFailSafeExit(type: .keyDown))
-        XCTAssertTrue(ScreenCleanExitPolicy.requiresFailSafeExit(type: .tapDisabledByTimeout))
-        XCTAssertTrue(ScreenCleanExitPolicy.requiresFailSafeExit(type: .tapDisabledByUserInput))
-        XCTAssertTrue(exitPolicySource.contains(".tapDisabledByTimeout"))
-        XCTAssertTrue(exitPolicySource.contains(".tapDisabledByUserInput"))
-        XCTAssertFalse(windowSource.contains("override func sendEvent"))
-        XCTAssertFalse(windowSource.contains("onExit"))
-        XCTAssertTrue(windowSource.contains("override func acceptsFirstMouse"))
-        XCTAssertTrue(eventBlockerSource.contains("mode == .screenClean"))
-        XCTAssertTrue(eventBlockerSource.contains("self?.onInvalidated?()"))
-        XCTAssertTrue(eventBlockerSource.contains("private var cleaningMask: CGEventMask {\n        keyboardMask"))
-        XCTAssertFalse(eventBlockerSource.contains("onEscape"))
-        XCTAssertTrue(switches.contains("CGEvent.tapIsEnabled(tap: tap)"))
-        XCTAssertTrue(switches.contains("Could not attach the input event tap."))
-        XCTAssertTrue(switches.contains("Could not enable the input event tap."))
-        XCTAssertTrue(diagnostics.contains("Screen Cleaning exits if the event tap is disabled"))
-        XCTAssertTrue(overlaySource.contains("Failsafe exits automatically after 10 minutes"))
-        XCTAssertTrue(overlaySource.contains("Button(action: onExit)"))
-        XCTAssertTrue(overlaySource.contains("Label(\"Exit Screen Cleaning\", systemImage: \"xmark.circle.fill\")"))
-        XCTAssertTrue(overlaySource.contains("screen-clean-exit-button"))
-        XCTAssertFalse(overlaySource.contains("Click Anywhere or Press Esc"))
     }
 
     func testCleanupActionsVerifyResultsAndReportPartialFailures() throws {
@@ -2525,7 +2543,7 @@ final class PackageSmokeTests: XCTestCase {
         let trueToneSource = try extract(
             systemSwitches,
             from: "private struct TrueToneSwitch",
-            to: "private final class KeyboardLocker"
+            to: "private final class ProcessOutputBuffer"
         )
         let screenSaverSource = try extract(
             extendedSwitches,

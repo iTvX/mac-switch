@@ -116,10 +116,11 @@
 "Power modes are not available" = "Le modalità energetiche non sono disponibili";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOS non segnala il supporto per le modalità Risparmio energetico o Potenza elevata su questo Mac.";
 "Open System Settings" = "Apri Impostazioni di Sistema";
-"Screen Cleaning Mode" = "Modalità pulizia schermo";
-"Keyboard input is locked while you clean" = "La tastiera è bloccata durante la pulizia";
-"Failsafe exits automatically after 10 minutes" = "La protezione esce automaticamente dopo 10 minuti";
-"Exit Screen Cleaning" = "Esci dalla pulizia schermo";
+"Hold Esc for 3 seconds to exit" = "Tieni premuto Esc 3 s per uscire";
+"Hold Esc for 3 seconds to unlock" = "Tieni premuto Esc 3 s per sbloccare";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "Un’altra app sta usando l’inserimento sicuro da tastiera, quindi macOS non consente a Mac Switch di bloccare i tasti. Esci dal suo campo password o disattiva l’inserimento sicuro, poi riprova.";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "La pulizia schermo oscura tutti i display e blocca la tastiera. Per uscire, tieni premuto Esc per 3 secondi, scorri su un’altra scrivania, blocca lo schermo o chiudi il coperchio. Termina anche da sola dopo 3 minuti.";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "Blocca tastiera impedisce l’input da tastiera finché non lo disattivi, tieni premuto Esc per 3 secondi o blocchi lo schermo. Si disattiva da solo dopo 30 minuti.";
 "Cancel" = "Annulla";
 "Checking Night Shift support..." = "Verifica del supporto Night Shift...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "La modalità scura si attiva al tramonto e si disattiva all’alba.";

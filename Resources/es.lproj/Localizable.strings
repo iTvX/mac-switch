@@ -116,10 +116,11 @@
 "Power modes are not available" = "Los modos de energía no están disponibles";
 "macOS did not report Low Power or High Power mode support for this Mac." = "macOS no indicó compatibilidad con los modos de bajo consumo o alto rendimiento en este Mac.";
 "Open System Settings" = "Abrir Ajustes del Sistema";
-"Screen Cleaning Mode" = "Modo de limpieza de pantalla";
-"Keyboard input is locked while you clean" = "El teclado está bloqueado durante la limpieza";
-"Failsafe exits automatically after 10 minutes" = "La protección sale automáticamente tras 10 minutos";
-"Exit Screen Cleaning" = "Salir de la limpieza de pantalla";
+"Hold Esc for 3 seconds to exit" = "Mantén Esc 3 s para salir";
+"Hold Esc for 3 seconds to unlock" = "Mantén Esc 3 s para desbloquear";
+"Another app is using Secure Keyboard Entry, so macOS will not let Mac Switch block keys. Leave its password field or turn off Secure Keyboard Entry, then try again." = "Otra app está usando la entrada de teclado segura, así que macOS no deja que Mac Switch bloquee las teclas. Sal de su campo de contraseña o desactiva la entrada de teclado segura y vuelve a intentarlo.";
+"Screen Cleaning turns every display black and locks the keyboard. To leave, hold Esc for 3 seconds, swipe to another desktop, lock the screen or close the lid. It also ends by itself after 3 minutes." = "La limpieza de pantalla oscurece todas las pantallas y bloquea el teclado. Para salir, mantén pulsada Esc durante 3 segundos, desliza a otro escritorio, bloquea la pantalla o cierra la tapa. También termina sola tras 3 minutos.";
+"Lock Keyboard blocks keyboard input until you turn it off, hold Esc for 3 seconds, or lock the screen. It turns off by itself after 30 minutes." = "Bloquear teclado impide escribir hasta que lo desactives, mantengas pulsada Esc durante 3 segundos o bloquees la pantalla. Se desactiva solo tras 30 minutos.";
 "Cancel" = "Cancelar";
 "Checking Night Shift support..." = "Comprobando compatibilidad con Night Shift...";
 "Dark Mode turns on at sunset and turns off at sunrise." = "El modo oscuro se activa al atardecer y se desactiva al amanecer.";

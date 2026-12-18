@@ -360,7 +360,6 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
     private let showHiddenFiles = ShowHiddenFilesSwitch()
     private let displaySleep = DisplaySleepSwitch()
     private let screenResolution = ScreenResolutionSwitch()
-    private let keyboardLocker = KeyboardLocker()
     private let lockScreen = LockScreenSwitch()
     private let xcodeClean = XcodeCleanSwitch()
     private let emptyTrash = EmptyTrashSwitch()
@@ -378,6 +377,15 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
                 self?.onExternalChange?(.screenClean)
             }
             return cleaner
+        }
+    }()
+    private lazy var keyboardLocker: KeyboardLocker = {
+        MainActor.assumeIsolated {
+            let locker = KeyboardLocker()
+            locker.onFinished = { [weak self] in
+                self?.onExternalChange?(.lockKeyboard)
+            }
+            return locker
         }
     }()
 
@@ -445,7 +453,7 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
         case .screenClean:
             return MainActor.assumeIsolated { screenCleaner.snapshot() }
         case .lockKeyboard:
-            return keyboardLocker.snapshot()
+            return MainActor.assumeIsolated { keyboardLocker.snapshot() }
         case .lockScreen:
             return lockScreen.snapshot()
         case .xcodeClean:
@@ -525,7 +533,7 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
                 )
             }
         case .lockKeyboard:
-            let error = keyboardLocker.setEnabled(enabled)
+            let error = MainActor.assumeIsolated { keyboardLocker.setEnabled(enabled) }
             return SwitchOperationResult(snapshot: snapshot(for: kind, keepAwakeDuration: keepAwakeDuration), error: error)
         case .lockScreen:
             return lockScreen.perform()
@@ -631,11 +639,12 @@ final class SystemSwitchController: SystemSwitchControlling, @unchecked Sendable
     }
 
     func prepareForTermination() {
-        _ = keepAwake.setEnabled(false, duration: nil)
-        _ = keyboardLocker.setEnabled(false)
+        // Keys and the screen first: Keep Awake can wait on its helper.
         MainActor.assumeIsolated {
+            _ = keyboardLocker.setEnabled(false)
             _ = screenCleaner.setEnabled(false)
         }
+        _ = keepAwake.setEnabled(false, duration: nil)
     }
 }
 
@@ -1824,276 +1833,6 @@ private struct TrueToneSwitch {
         let function = unsafeBitCast(method, to: Function.self)
         return function(object, selector)
     }
-}
-
-private final class KeyboardLocker {
-    private let eventTap = EventBlocker(mode: .keyboardOnly)
-
-    deinit {
-        eventTap.stop()
-    }
-
-    func snapshot() -> SwitchSnapshot {
-        guard eventTap.isActive || AccessibilityPermission.isTrusted else {
-            return SwitchSnapshot(
-                isOn: false,
-                isAvailable: true,
-                subtitle: "Accessibility permission required",
-                warning: "Open System Settings"
-            )
-        }
-        return SwitchSnapshot(
-            isOn: eventTap.isActive,
-            isAvailable: true,
-            subtitle: eventTap.isActive ? "Keyboard is locked - click the switch to unlock" : nil,
-            warning: nil
-        )
-    }
-
-    func setEnabled(_ enabled: Bool) -> String? {
-        if enabled {
-            return eventTap.start()
-        }
-        eventTap.stop()
-        return eventTap.isActive ? "Could not stop the keyboard lock event tap." : nil
-    }
-}
-
-@MainActor
-private final class ScreenCleaner {
-    var onFinished: (() -> Void)?
-
-    private let maximumSessionDuration: TimeInterval = 10 * 60
-    private let eventTap = EventBlocker(mode: .screenClean)
-    private var windows: [NSWindow] = []
-    private var failSafeExitWorkItem: DispatchWorkItem?
-
-    deinit {
-        MainActor.assumeIsolated {
-            finish()
-        }
-    }
-
-    var isActive: Bool { !windows.isEmpty || eventTap.isActive }
-
-    func snapshot() -> SwitchSnapshot {
-        guard isActive || AccessibilityPermission.isTrusted else {
-            return SwitchSnapshot(
-                isOn: false,
-                isAvailable: true,
-                subtitle: "Accessibility permission required",
-                warning: "Open System Settings"
-            )
-        }
-        return SwitchSnapshot(isOn: isActive, isAvailable: true, subtitle: isActive ? "Use the on-screen Exit button" : nil, warning: nil)
-    }
-
-    func setEnabled(_ enabled: Bool) -> String? {
-        if enabled {
-            if isActive { return nil }
-            if let error = eventTap.start(onInvalidated: { [weak self] in self?.finish() }) {
-                return error
-            }
-            guard startOverlay() else {
-                eventTap.stop()
-                return "No display is available for cleaning mode."
-            }
-            scheduleFailSafeExit()
-            guard windows.allSatisfy({ $0.isVisible }), eventTap.isActive else {
-                finish()
-                return "Could not present screen cleaning mode on every display."
-            }
-            return nil
-        }
-        finish()
-        return isActive ? "Could not exit screen cleaning mode." : nil
-    }
-
-    @discardableResult
-    private func startOverlay() -> Bool {
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return false }
-
-        windows = screens.map { screen in
-            let window = ScreenCleanWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            window.isOpaque = true
-            window.backgroundColor = .black
-            window.acceptsMouseMovedEvents = true
-            window.contentView = ScreenCleanHostingView(
-                rootView: ScreenCleanOverlayView { [weak self] in
-                    self?.finish()
-                }
-            )
-            window.makeKeyAndOrderFront(nil)
-            return window
-        }
-        if windows.isEmpty || !windows.allSatisfy({ $0.isVisible }) {
-            windows.forEach { $0.orderOut(nil) }
-            windows.removeAll()
-            return false
-        }
-        return true
-    }
-
-    private func finish() {
-        let wasActive = isActive
-        cancelFailSafeExit()
-        windows.forEach { $0.orderOut(nil) }
-        windows.removeAll()
-        eventTap.stop()
-        if wasActive {
-            onFinished?()
-        }
-    }
-
-    private func scheduleFailSafeExit() {
-        cancelFailSafeExit()
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.finish()
-        }
-        failSafeExitWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + maximumSessionDuration, execute: workItem)
-    }
-
-    private func cancelFailSafeExit() {
-        failSafeExitWorkItem?.cancel()
-        failSafeExitWorkItem = nil
-    }
-}
-
-private final class ScreenCleanWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
-
-private final class ScreenCleanHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        true
-    }
-}
-
-private enum EventBlockMode {
-    case keyboardOnly
-    case screenClean
-}
-
-enum ScreenCleanExitPolicy {
-    static func requiresFailSafeExit(type: CGEventType) -> Bool {
-        switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-// The event tap is installed on the main run loop and all mutation is routed there.
-private final class EventBlocker: @unchecked Sendable {
-    private let mode: EventBlockMode
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var onInvalidated: (() -> Void)?
-
-    var isActive: Bool { eventTap != nil }
-
-    init(mode: EventBlockMode) {
-        self.mode = mode
-    }
-
-    deinit {
-        stop()
-    }
-
-    func start(onInvalidated: (() -> Void)? = nil) -> String? {
-        if isActive { return nil }
-        self.onInvalidated = onInvalidated
-
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else {
-            return "Accessibility permission is required."
-        }
-
-        let mask = mode == .keyboardOnly ? keyboardMask : cleaningMask
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(
-            tap: .cghidEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: eventTapCallback,
-            userInfo: refcon
-        ) else {
-            return "Could not create the input event tap."
-        }
-
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        guard let runLoopSource else {
-            CFMachPortInvalidate(tap)
-            eventTap = nil
-            self.onInvalidated = nil
-            return "Could not attach the input event tap."
-        }
-        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: tap) else {
-            stop()
-            return "Could not enable the input event tap."
-        }
-        return nil
-    }
-
-    func stop() {
-        if let runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        }
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        runLoopSource = nil
-        eventTap = nil
-        onInvalidated = nil
-    }
-
-    fileprivate func handle(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if mode == .screenClean, ScreenCleanExitPolicy.requiresFailSafeExit(type: type) {
-                DispatchQueue.main.async { [weak self] in self?.onInvalidated?() }
-            }
-            if let eventTap {
-                CGEvent.tapEnable(tap: eventTap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
-        }
-
-        return nil
-    }
-
-    private var keyboardMask: CGEventMask {
-        (1 << CGEventType.keyDown.rawValue) |
-        (1 << CGEventType.keyUp.rawValue) |
-        (1 << CGEventType.flagsChanged.rawValue)
-    }
-
-    private var cleaningMask: CGEventMask {
-        keyboardMask
-    }
-
-}
-
-private let eventTapCallback: CGEventTapCallBack = { proxy, type, event, refcon in
-    guard let refcon else { return Unmanaged.passUnretained(event) }
-    let blocker = Unmanaged<EventBlocker>.fromOpaque(refcon).takeUnretainedValue()
-    return blocker.handle(proxy: proxy, type: type, event: event)
 }
 
 private final class ProcessOutputBuffer: @unchecked Sendable {
