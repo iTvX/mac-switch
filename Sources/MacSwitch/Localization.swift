@@ -193,7 +193,8 @@ enum L10n {
         "Charging to %@",
         "Draining to %@",
         "Holding at %@",
-        "Limited to %@"
+        "Limited to %@",
+        "Version %@ is available"
     ]
 
     static func runtimeTemplateMatch(for key: String) -> (template: String, argument: String)? {

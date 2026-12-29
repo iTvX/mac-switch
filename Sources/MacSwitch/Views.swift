@@ -11,24 +11,32 @@ enum DashboardLayout {
     static let coordinateSpaceName = "MacSwitchDashboardCoordinateSpace"
     static let reorderHysteresis: CGFloat = 4
 
-    static func size(visibleCount: Int, visibleModeCount: Int = 0, showsError: Bool) -> NSSize {
-        NSSize(width: width, height: height(visibleCount: visibleCount, visibleModeCount: visibleModeCount, showsError: showsError))
+    static func size(visibleCount: Int, visibleModeCount: Int = 0, showsError: Bool, showsUpdate: Bool = false) -> NSSize {
+        NSSize(width: width, height: height(
+            visibleCount: visibleCount,
+            visibleModeCount: visibleModeCount,
+            showsError: showsError,
+            showsUpdate: showsUpdate
+        ))
     }
 
-    static func height(visibleCount: Int, visibleModeCount: Int = 0, showsError: Bool) -> CGFloat {
+    static func height(visibleCount: Int, visibleModeCount: Int = 0, showsError: Bool, showsUpdate: Bool = false) -> CGFloat {
         let clampedVisibleCount = max(visibleCount, 1)
         let headerHeight: CGFloat = 48
         let footerHeight: CGFloat = 44
         let rowHeight: CGFloat = 49
         let modesHeight: CGFloat = visibleModeCount > 0 ? 43 : 0
         let errorHeight: CGFloat = showsError ? 50 : 0
-        let contentHeight = headerHeight + footerHeight + modesHeight + CGFloat(clampedVisibleCount) * rowHeight + errorHeight + 12
+        let updateHeight: CGFloat = showsUpdate ? 45 : 0
+        let contentHeight = headerHeight + footerHeight + modesHeight + CGFloat(clampedVisibleCount) * rowHeight
+            + errorHeight + updateHeight + 12
         return min(maxHeight, max(minHeight, ceil(contentHeight)))
     }
 }
 
 struct DashboardView: View {
     @ObservedObject var store: SwitchStore
+    @ObservedObject private var softwareUpdates = SoftwareUpdateManager.shared
     @State private var dashboardVisualKinds: [SwitchKind] = []
     @State private var dashboardDragState: DashboardDragState?
     @State private var dashboardQuickMenuKind: SwitchKind?
@@ -40,7 +48,8 @@ struct DashboardView: View {
         DashboardLayout.size(
             visibleCount: store.visibleKinds.count,
             visibleModeCount: store.visibleModes.count,
-            showsError: store.lastError != nil
+            showsError: store.lastError != nil,
+            showsUpdate: softwareUpdates.availableVersion != nil
         )
     }
 
@@ -108,6 +117,12 @@ struct DashboardView: View {
 
             if let error = store.lastError {
                 DashboardErrorBanner(message: error, store: store)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 7)
+            }
+
+            if let version = softwareUpdates.availableVersion {
+                DashboardUpdateBanner(version: version, isEnabled: softwareUpdates.canCheckForUpdates)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 7)
             }
@@ -1895,6 +1910,45 @@ private struct DashboardErrorBanner: View {
 
     private func routeFix() {
         ErrorFixRouter.route(message: message, store: store)
+    }
+}
+
+private struct DashboardUpdateBanner: View {
+    let version: String
+    let isEnabled: Bool
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+
+            Text(verbatim: L10n.localizedResource("Version \(version) is available", locale: locale))
+                .font(.system(size: 11.2, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.84)
+
+            Spacer(minLength: 4)
+
+            Button {
+                NotificationCenter.default.post(name: .showMacSwitchUpdate, object: nil)
+            } label: {
+                Text(verbatim: L10n.localizedResource("Update", locale: locale))
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!isEnabled)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(DashboardColors.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.accentColor.opacity(0.16), lineWidth: 1)
+        )
     }
 }
 

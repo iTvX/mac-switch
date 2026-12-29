@@ -351,3 +351,5 @@
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switchはヘルパーをアップデートできませんでした。スリープ防止の設定を開き、「ヘルパーをアップデート」を選択してください。";
 "Update Helper" = "ヘルパーをアップデート";
 "macOS is not applying this limit" = "macOSがこの上限を適用していません";
+"Version %@ is available" = "バージョン %@ が利用可能です";
+"Update" = "アップデート";
