@@ -12,7 +12,7 @@ let package = Package(
         .executable(name: "MacSwitchSleepHelper", targets: ["MacSwitchSleepHelper"])
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.6")
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1")
     ],
     targets: [
         .target(

@@ -872,8 +872,8 @@ final class PackageSmokeTests: XCTestCase {
         let publishScript = try String(contentsOf: publishScriptURL)
 
         XCTAssertTrue(package.contains("https://github.com/sparkle-project/Sparkle"))
-        XCTAssertTrue(package.contains("from: \"2.9.6\""))
-        XCTAssertTrue(resolvedPackage.contains("\"version\" : \"2.9.6\""))
+        XCTAssertTrue(package.contains("from: \"2.11.1\""))
+        XCTAssertTrue(resolvedPackage.contains("\"version\" : \"2.11.1\""))
         XCTAssertTrue(package.contains(".product(name: \"Sparkle\", package: \"Sparkle\")"))
         XCTAssertTrue(manager.contains("import Sparkle"))
         XCTAssertTrue(manager.contains("SPUStandardUpdaterController"))
