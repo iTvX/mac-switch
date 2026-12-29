@@ -81,8 +81,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .dropFirst()
             .sink { [weak self] _ in self?.resizeVisibleDashboardKeepingTopEdge() }
             .store(in: &cancellables)
+        softwareUpdates.$availableVersion
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.resizeVisibleDashboardKeepingTopEdge() }
+            .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(self, selector: #selector(openPreferences), name: .openMacSwitchPreferences, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(showUpdate), name: .showMacSwitchUpdate, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resizePreferencesForLayout(_:)), name: .setMacSwitchPreferencesLayout, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(quit), name: .quitMacSwitch, object: nil)
 
@@ -151,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             showDashboard(relativeTo: button)
         }
+    }
+
+    @objc private func showUpdate() {
+        hideDashboard()
+        softwareUpdates.checkForUpdates()
     }
 
     @objc private func openPreferences() {
@@ -814,7 +825,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DashboardLayout.size(
             visibleCount: store.visibleKinds.count,
             visibleModeCount: store.visibleModes.count,
-            showsError: store.lastError != nil
+            showsError: store.lastError != nil,
+            showsUpdate: softwareUpdates.availableVersion != nil
         )
     }
 

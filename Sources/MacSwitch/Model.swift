@@ -5,6 +5,7 @@ import SleepHelperCore
 
 extension Notification.Name {
     static let openMacSwitchPreferences = Notification.Name("openMacSwitchPreferences")
+    static let showMacSwitchUpdate = Notification.Name("showMacSwitchUpdate")
     static let setMacSwitchPreferencesLayout = Notification.Name("setMacSwitchPreferencesLayout")
     static let resetMacSwitchDashboardTransientState = Notification.Name("resetMacSwitchDashboardTransientState")
     static let nightShiftStatusDidChange = Notification.Name("nightShiftStatusDidChange")

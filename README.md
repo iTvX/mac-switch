@@ -39,7 +39,7 @@ Mac Switch currently includes:
 | Energy Mode | |
 | Charge Limit, on Apple silicon notebooks with macOS 27 | |
 
-Software Update checks are included for official builds distributed through the app's update feed.
+Software Update checks are included for official builds distributed through the app's update feed. An automatic check that fails, for example because the Mac was asleep, runs again once the display is on. When a new version is available, the menu shows it with an **Update** button.
 
 ## Customize
 

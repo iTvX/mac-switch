@@ -1,16 +1,21 @@
-import Foundation
+import AppKit
 import Sparkle
 
-final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate {
+final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
     static let shared = SoftwareUpdateManager()
 
     @Published private(set) var isAvailable: Bool
     @Published private(set) var canCheckForUpdates: Bool
     @Published private(set) var lastUpdateCheckDate: Date?
+    /// The newer version the menu offers, or nil when there is none.
+    @Published private(set) var availableVersion: String?
     @Published var automaticallyChecksForUpdates: Bool {
         didSet {
             guard oldValue != automaticallyChecksForUpdates else { return }
             updaterController?.updater.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+            if !automaticallyChecksForUpdates {
+                retry.reset()
+            }
             refresh()
         }
     }
@@ -24,6 +29,9 @@ final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegat
 
     private var updaterController: SPUStandardUpdaterController?
     private var updaterObservations: [NSKeyValueObservation] = []
+    private lazy var retry = UpdateCheckRetry { [weak self] in self?.startBackgroundCheck() ?? true }
+    /// Whether the running check has read the feed. What fails after that is not a failed check.
+    private var hasReadFeed = false
 
     private override init() {
         let bundleHasUpdateFeed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
@@ -44,7 +52,7 @@ final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegat
         let controller = SPUStandardUpdaterController(
             startingUpdater: false,
             updaterDelegate: self,
-            userDriverDelegate: nil
+            userDriverDelegate: self
         )
         updaterController = controller
         observe(updater: controller.updater)
@@ -53,8 +61,26 @@ final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegat
 
     func start() {
         guard let updaterController else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            center.addObserver(self, selector: #selector(macDidWake), name: name, object: nil)
+        }
         updaterController.startUpdater()
         refresh()
+    }
+
+    @objc private func macDidWake() {
+        retry.macDidWake()
+    }
+
+    private func startBackgroundCheck() -> Bool {
+        guard let updater = updaterController?.updater, updater.automaticallyChecksForUpdates else {
+            retry.reset()
+            return true
+        }
+        guard !updater.sessionInProgress else { return false }
+        updater.checkForUpdatesInBackground()
+        return true
     }
 
     func checkForUpdates() {
@@ -82,8 +108,41 @@ final class SoftwareUpdateManager: NSObject, ObservableObject, SPUUpdaterDelegat
         didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
         error: Error?
     ) {
+        if !hasReadFeed {
+            retry.checkFinished(updateCheck, error: error)
+        }
+        hasReadFeed = false
         refresh()
     }
+
+    func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+        hasReadFeed = true
+        retry.reset()
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        availableVersion = item.displayVersionString
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        availableVersion = nil
+    }
+
+    func updater(
+        _ updater: SPUUpdater,
+        userDidMake choice: SPUUserUpdateChoice,
+        forUpdate updateItem: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        // "Remind Me Later" keeps the menu entry; only skipping the version removes it.
+        if choice == .skip {
+            availableVersion = nil
+        }
+    }
+
+    /// Sparkle opens the window of an automatic check behind other apps. The menu entry is the
+    /// reminder that is still there when the window was missed or closed.
+    var supportsGentleScheduledUpdateReminders: Bool { true }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         refresh()

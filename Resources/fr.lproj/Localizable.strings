@@ -351,3 +351,5 @@
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch n’a pas pu mettre à jour son outil d’assistance. Ouvrez les réglages du maintien en éveil et choisissez « Mettre à jour l’outil d’assistance ».";
 "Update Helper" = "Mettre à jour l’outil d’assistance";
 "macOS is not applying this limit" = "macOS n’applique pas cette limite";
+"Version %@ is available" = "La version %@ est disponible";
+"Update" = "Mettre à jour";

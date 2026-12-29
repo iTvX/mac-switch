@@ -351,3 +351,5 @@
 "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper." = "Mac Switch could not update its helper. Open Keep Awake settings and choose Update Helper.";
 "Update Helper" = "Update Helper";
 "macOS is not applying this limit" = "macOS is not applying this limit";
+"Version %@ is available" = "Version %@ is available";
+"Update" = "Update";
